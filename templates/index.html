@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block title %}Главная — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Главная</h1>
+
+<section class="stats-grid" id="stats-grid">
+    <div class="card stat" data-status="loaded">
+        <div class="stat-value" id="stat-loaded">0</div>
+        <div class="stat-label">Загружено</div>
+    </div>
+    <div class="card stat" data-status="sent">
+        <div class="stat-value" id="stat-sent">0</div>
+        <div class="stat-label">Отправлено</div>
+    </div>
+    <div class="card stat" data-status="loaded">
+        <div class="stat-value" id="stat-pending">0</div>
+        <div class="stat-label">Не отправлено</div>
+    </div>
+    <div class="card stat" data-status="error">
+        <div class="stat-value" id="stat-error">0</div>
+        <div class="stat-label">Ошибок</div>
+    </div>
+    <div class="card stat" data-status="edit">
+        <div class="stat-value" id="stat-edit">0</div>
+        <div class="stat-label">На редактировании</div>
+    </div>
+    <div class="card stat" data-status="for_sending">
+        <div class="stat-value" id="stat-for-sending">0</div>
+        <div class="stat-label">К отправке</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-value" id="stat-total">0</div>
+        <div class="stat-label">Всего записей</div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Месячный лимит</h2>
+    <p>Отправлено за период: <strong id="limit-sent">—</strong></p>
+    <p>Лимит: <strong id="limit-total">—</strong></p>
+    <p>Дата сброса: <strong id="limit-reset">—</strong></p>
+</section>
+
+<section class="grid-2">
+    <div class="card">
+        <h2>Управление ботом</h2>
+        <p>Статус: <strong id="bot-status">—</strong></p>
+        <div class="btn-row">
+            <button class="btn btn-primary" id="btn-start">Старт</button>
+            <button class="btn btn-danger" id="btn-stop">Стоп</button>
+            <button class="btn" id="btn-load">Загрузить сообщения</button>
+            <button class="btn" id="btn-send-report">Отправить отчёт</button>
+        </div>
+        <div id="load-progress" class="load-progress hidden">
+            <div class="progress-head">
+                <span id="load-progress-text">Загрузка сообщений</span>
+                <span id="load-progress-count"></span>
+            </div>
+            <div class="progress-track">
+                <div id="load-progress-bar" class="progress-bar"></div>
+            </div>
+            <div id="load-progress-detail" class="progress-detail muted"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Сессия Telegram</h2>
+        <p>Телефон: <strong id="tg-phone">—</strong></p>
+        <p>Аккаунт: <strong id="tg-user">—</strong></p>
+        <p>Активна: <strong id="tg-active">—</strong></p>
+        <a href="{{ url_for('main.auth_page') }}" class="btn">Управление авторизацией</a>
+    </div>
+</section>
+
+<section class="grid-2">
+    <div class="card">
+        <h2>Хранилище</h2>
+        <p>Размер БД: <strong id="db-size">—</strong></p>
+        <p>Медиа-записей: <strong id="media-count">—</strong></p>
+        <p>Всего записей: <strong id="total-count">—</strong></p>
+    </div>
+
+    <div class="card">
+        <h2>Ограничения Telegram</h2>
+        <div id="flood-waits" class="flood-list"><p class="muted">Активных ограничений нет</p></div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Последние отправки</h2>
+    <div id="sent-feed" class="feed"><p class="muted">Пока нет отправок</p></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+    const socket = io();
+    const fmtBytes = (n) => {
+        if (!n) return '0 Б';
+        const units = ['Б', 'КБ', 'МБ', 'ГБ'];
+        let i = 0, v = n;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        return v.toFixed(1) + ' ' + units[i];
+    };
+
+    async function loadStats() {
+        try {
+            const s = await apiGet('/api/statistics');
+            document.getElementById('stat-loaded').textContent = s.loaded;
+            document.getElementById('stat-sent').textContent = s.sent;
+            document.getElementById('stat-pending').textContent = s.loaded;
+            document.getElementById('stat-error').textContent = s.error;
+            document.getElementById('stat-edit').textContent = s.edit || 0;
+            document.getElementById('stat-for-sending').textContent = s.for_sending || 0;
+            document.getElementById('stat-total').textContent = s.total;
+            document.getElementById('db-size').textContent = fmtBytes(s.db_size);
+            document.getElementById('media-count').textContent = s.media;
+            document.getElementById('total-count').textContent = s.total;
+            document.getElementById('bot-status').textContent = s.running ? 'запущен' : 'остановлен';
+        } catch (e) { console.error(e); }
+    }
+
+    async function loadStatus() {
+        try {
+            const s = await apiGet('/api/status');
+            document.getElementById('bot-status').textContent = s.running ? 'запущен' : 'остановлен';
+        } catch (e) { console.error(e); }
+    }
+
+    async function loadTelegram() {
+        try {
+            const s = await apiGet('/api/auth/status');
+            document.getElementById('tg-active').textContent = s.authorized ? 'да' : 'нет';
+            document.getElementById('tg-phone').textContent = s.phone || '—';
+            document.getElementById('tg-user').textContent = s.username || s.first_name || '—';
+        } catch (e) { console.error(e); }
+    }
+
+    async function loadLimits() {
+        try {
+            const limits = await apiGet('/api/telegram/limits');
+            const box = document.getElementById('flood-waits');
+            if (!limits.length) {
+                box.innerHTML = '<p class="muted">Активных ограничений нет</p>';
+                return;
+            }
+            box.innerHTML = limits.map(l =>
+                `<div class="flood-item">${escapeHtml(l.channel)}: осталось <strong>${escapeHtml(l.remaining)}</strong> сек.</div>`
+            ).join('');
+        } catch (e) { console.error(e); }
+    }
+
+    function addFeedItem(text) {
+        const feed = document.getElementById('sent-feed');
+        const empty = feed.querySelector('.muted');
+        if (empty) empty.remove();
+        const div = document.createElement('div');
+        div.className = 'feed-item';
+        div.textContent = text;
+        feed.prepend(div);
+    }
+
+    document.getElementById('btn-start').onclick = async () => {
+        await apiPost('/api/bot/start');
+        await loadStatus();
+        if (window.refreshBotBanner) await window.refreshBotBanner();
+    };
+    document.getElementById('btn-stop').onclick = async () => {
+        await apiPost('/api/bot/stop');
+        await loadStatus();
+        if (window.refreshBotBanner) await window.refreshBotBanner();
+    };
+    document.getElementById('btn-load').onclick = async () => {
+        try {
+            const result = await apiPost('/api/load');
+            if (result && result.status) renderLoadProgress(result.status);
+            notify('Загрузка запущена');
+            pollLoadStatus();
+        } catch (e) { /* сообщение уже показано в apiRequest */ }
+    };
+    document.getElementById('btn-send-report').onclick = async () => {
+        const button = document.getElementById('btn-send-report');
+        button.disabled = true;
+        try {
+            const result = await apiPost('/api/report/send');
+            notify(`Отчёт отправлен: ${result.recipient}`);
+            addFeedItem(`Отчёт отправлен: ${result.recipient}`);
+        } catch (e) { /* сообщение уже показано в apiRequest */ }
+        finally { button.disabled = false; }
+    };
+
+    const progressBox = document.getElementById('load-progress');
+    const progressBar = document.getElementById('load-progress-bar');
+    let loadWasActive = false;
+    let hideTimer = null;
+
+    function renderLoadProgress(data) {
+        if (!data) return;
+        if (!data.running) {
+            if (loadWasActive) {
+                loadWasActive = false;
+                progressBox.classList.remove('hidden');
+                const loaded = data.loaded || 0;
+                const errors = data.errors || 0;
+                progressBar.classList.remove('indeterminate');
+                progressBar.style.width = data.state === 'error' ? '0%' : '100%';
+                document.getElementById('load-progress-text').textContent =
+                    data.message || (data.state === 'error' ? 'Ошибка загрузки' : 'Загрузка завершена');
+                document.getElementById('load-progress-count').textContent =
+                    `${loaded} сообщений` + (errors ? `, ошибок: ${errors}` : '');
+                document.getElementById('load-progress-detail').textContent = '';
+                if (hideTimer) clearTimeout(hideTimer);
+                hideTimer = setTimeout(() => progressBox.classList.add('hidden'), 8000);
+            }
+            return;
+        }
+
+        loadWasActive = true;
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        progressBox.classList.remove('hidden');
+
+        const loaded = data.loaded || 0;
+        const total = data.total;
+        const errors = data.errors || 0;
+        document.getElementById('load-progress-text').textContent =
+            data.source ? `Источник: ${data.source}` : (data.message || 'Загрузка сообщений');
+        document.getElementById('load-progress-detail').textContent =
+            errors ? `Ошибок: ${errors}` : '';
+
+        if (total) {
+            const percent = data.percent != null
+                ? data.percent
+                : Math.min(100, Math.round((loaded * 1000) / total) / 10);
+            progressBar.classList.remove('indeterminate');
+            progressBar.style.width = `${percent}%`;
+            document.getElementById('load-progress-count').textContent =
+                `${loaded} / ${total} (${Math.floor(percent)}%)`;
+        } else {
+            progressBar.classList.add('indeterminate');
+            progressBar.style.width = '';
+            document.getElementById('load-progress-count').textContent =
+                `${loaded} сообщений`;
+        }
+    }
+
+    async function pollLoadStatus() {
+        try {
+            renderLoadProgress(await apiGet('/api/load/status'));
+        } catch (e) { console.error(e); }
+    }
+
+    async function loadMonthLimit() {
+        try {
+            const limit = await apiGet('/api/limit');
+            document.getElementById('limit-sent').textContent = limit.monthly_sent ?? 0;
+            document.getElementById('limit-total').textContent =
+                limit.unlimited ? 'без лимита' : (limit.monthly_limit ?? 0);
+            document.getElementById('limit-reset').textContent =
+                formatDateTime(limit.next_reset_at);
+        } catch (e) { console.error(e); }
+    }
+
+    socket.on('message_sent', (data) => {
+        addFeedItem(`Отправлено в ${data.channel} (записей: ${data.count})`);
+        loadStats();
+    });
+    socket.on('flood_wait', (data) => {
+        notify(`Ограничение Telegram: ${data.seconds} сек. в ${data.channel}`, 'warning');
+        loadLimits();
+    });
+    socket.on('loader_progress', (data) => {
+        renderLoadProgress(data);
+        if (!data.running && data.state === 'finished') {
+            addFeedItem(`Загрузка завершена: ${data.loaded || 0} сообщений`);
+        }
+        loadStats();
+    });
+
+    loadStats(); loadStatus(); loadTelegram(); loadLimits(); loadMonthLimit(); pollLoadStatus();
+    setInterval(loadStats, 15000);
+    setInterval(loadMonthLimit, 30000);
+    setInterval(loadLimits, 5000);
+    setInterval(loadTelegram, 30000);
+    setInterval(pollLoadStatus, 2000);
+</script>
+{% endblock %}

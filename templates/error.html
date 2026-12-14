@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Ошибка {{ code }} — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<div class="card error-card">
+    <h1>{{ code }}</h1>
+    <p>{{ message }}</p>
+    <a class="btn btn-primary" href="{{ url_for('main.index') }}">На главную</a>
+</div>
+{% endblock %}

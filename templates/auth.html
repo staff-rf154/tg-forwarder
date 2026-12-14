@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Авторизация Telegram — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Авторизация Telegram</h1>
+
+<section class="card">
+    <h2>Текущая сессия</h2>
+    <p>Статус: <strong id="auth-status">—</strong></p>
+    <p>Телефон: <strong id="auth-phone">—</strong></p>
+    <p>Аккаунт: <strong id="auth-user">—</strong></p>
+    <p>Дата создания сессии: <strong>—</strong></p>
+</section>
+
+<section class="card" id="wizard">
+    <h2>Пошаговая авторизация</h2>
+
+    <div class="step" id="step-phone">
+        <label>Номер телефона (в формате +7...)
+            <input type="text" id="phone" placeholder="+79990000000">
+        </label>
+        <button class="btn btn-primary" id="btn-send-code">Отправить код</button>
+    </div>
+
+    <div class="step hidden" id="step-code">
+        <label>Код подтверждения
+            <input type="text" id="code" placeholder="12345">
+        </label>
+        <button class="btn btn-primary" id="btn-verify-code">Подтвердить код</button>
+    </div>
+
+    <div class="step hidden" id="step-2fa">
+        <label>Пароль 2FA
+            <input type="password" id="password-2fa">
+        </label>
+        <button class="btn btn-primary" id="btn-verify-2fa">Подтвердить 2FA</button>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Управление сессией</h2>
+    <div class="btn-row">
+        <button class="btn btn-danger" id="btn-logout">Выход</button>
+        <button class="btn btn-danger" id="btn-clear">Очистить данные авторизации</button>
+    </div>
+    <p class="muted">«Выход» завершает сессию в Telegram и удаляет её из БД.
+        «Очистить» удаляет все сохранённые сессии (используется при смене аккаунта).</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+    async function loadAuth() {
+        try {
+            const s = await apiGet('/api/auth/status');
+            document.getElementById('auth-status').textContent = s.authorized ? 'авторизован' : 'не авторизован';
+            document.getElementById('auth-phone').textContent = s.phone || '—';
+            document.getElementById('auth-user').textContent = s.username || s.first_name || '—';
+        } catch (e) { console.error(e); }
+    }
+
+    const show = (id) => document.getElementById(id).classList.remove('hidden');
+    const hide = (id) => document.getElementById(id).classList.add('hidden');
+
+    document.getElementById('btn-send-code').onclick = async () => {
+        const phone = document.getElementById('phone').value.trim();
+        if (!phone) return notify('Введите номер телефона', 'error');
+        try {
+            await apiPost('/api/auth/send-code', { phone });
+            notify('Код отправлен');
+            show('step-code');
+        } catch (e) { notify('Не удалось отправить код', 'error'); }
+    };
+
+    document.getElementById('btn-verify-code').onclick = async () => {
+        const code = document.getElementById('code').value.trim();
+        if (!code) return notify('Введите код', 'error');
+        try {
+            const res = await apiPost('/api/auth/verify-code', { code });
+            if (res && res.need_2fa) {
+                notify('Требуется пароль 2FA', 'warning');
+                show('step-2fa');
+            } else {
+                notify('Авторизация успешна');
+                hide('step-phone'); hide('step-code'); hide('step-2fa');
+                loadAuth();
+            }
+        } catch (e) { notify('Неверный код', 'error'); }
+    };
+
+    document.getElementById('btn-verify-2fa').onclick = async () => {
+        const password = document.getElementById('password-2fa').value;
+        if (!password) return notify('Введите пароль 2FA', 'error');
+        try {
+            await apiPost('/api/auth/verify-2fa', { password });
+            notify('Авторизация успешна');
+            hide('step-phone'); hide('step-code'); hide('step-2fa');
+            loadAuth();
+        } catch (e) { notify('Неверный пароль 2FA', 'error'); }
+    };
+
+    document.getElementById('btn-logout').onclick = async () => {
+        if (!confirm('Выйти из Telegram и удалить сессию?')) return;
+        await apiPost('/api/auth/logout');
+        notify('Выполнен выход');
+        loadAuth();
+    };
+
+    document.getElementById('btn-clear').onclick = async () => {
+        if (!confirm('Удалить все данные авторизации?')) return;
+        await apiPost('/api/auth/clear');
+        notify('Данные авторизации очищены');
+        loadAuth();
+    };
+
+    loadAuth();
+</script>
+{% endblock %}

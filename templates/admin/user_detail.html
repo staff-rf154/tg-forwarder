@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Пользователь {{ target_user.username }} — Администрирование{% endblock %}
+{% block content %}
+<h1>Пользователь: {{ target_user.username }}</h1>
+<p><a class="btn" href="{{ url_for('admin_pages.users_page') }}">Назад к списку</a>
+<a class="btn btn-primary" href="{{ url_for('admin_pages.user_db_page', user_id=target_user.id) }}">Открыть БД пользователя</a></p>
+
+<section class="card">
+    <h2>Статистика</h2>
+    <div class="stats-grid" id="stats-grid">
+        <div class="card stat"><div class="stat-value" id="st-logins">0</div><div class="stat-label">Входов</div></div>
+        <div class="card stat"><div class="stat-value" id="st-loaded">0</div><div class="stat-label">Загружено</div></div>
+        <div class="card stat"><div class="stat-value" id="st-sent">0</div><div class="stat-label">Отправлено всего</div></div>
+        <div class="card stat"><div class="stat-value" id="st-errors">0</div><div class="stat-label">Ошибок</div></div>
+        <div class="card stat"><div class="stat-value" id="st-monthly">0</div><div class="stat-label">За период</div></div>
+        <div class="card stat"><div class="stat-value" id="st-limit">0</div><div class="stat-label">Лимит</div></div>
+    </div>
+    <p>Сброс лимита: <strong id="st-reset">—</strong></p>
+    <p>БД: <strong id="st-db">—</strong></p>
+</section>
+
+<section class="card">
+    <h2>Последние входы</h2>
+    <div class="table-wrap">
+        <table class="table table-mobile" id="logins-table">
+            <thead><tr><th>Время</th><th>IP-адрес</th><th>Браузер и устройство</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+    async function loadStats() {
+        const data = await apiGet('/api/admin/users/{{ target_user.id }}/stats');
+        document.getElementById('st-logins').textContent = data.total_logins ?? 0;
+        document.getElementById('st-loaded').textContent = data.total_loaded ?? 0;
+        document.getElementById('st-sent').textContent = data.total_sent ?? 0;
+        document.getElementById('st-errors').textContent = data.total_errors ?? 0;
+        document.getElementById('st-monthly').textContent = data.monthly_sent ?? 0;
+        const limit = data.limit || {};
+        document.getElementById('st-limit').textContent = limit.unlimited ? 'без лимита' : (limit.monthly_limit ?? 0);
+        document.getElementById('st-reset').textContent = formatDateTime(limit.next_reset_at);
+        document.getElementById('st-db').textContent = data.db_name || '—';
+        const tbody = document.querySelector('#logins-table tbody');
+        tbody.innerHTML = (data.logins || []).map(l => `<tr>
+            <td data-label="Время">${escapeHtml(formatDateTime(l.logged_in_at))}</td>
+            <td data-label="IP-адрес">${escapeHtml(l.ip_address || '—')}</td>
+            <td data-label="Браузер и устройство">${escapeHtml(l.user_agent || '—')}</td>
+        </tr>`).join('') || '<tr><td colspan="3" class="muted">Входов пока нет</td></tr>';
+    }
+    loadStats();
+</script>
+{% endblock %}

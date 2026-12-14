@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Telegram Forwarding Bot{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">Telegram Forwarding Bot</div>
+    <button type="button" class="nav-toggle" id="nav-toggle"
+            aria-label="Открыть меню" aria-expanded="false" aria-controls="main-nav">☰</button>
+    <nav class="nav" id="main-nav">
+        <a href="{{ url_for('main.index') }}">Главная</a>
+        <a href="{{ url_for('main.settings_page') }}">Настройки</a>
+        <a href="{{ url_for('main.auth_page') }}">Авторизация</a>
+        <a href="{{ url_for('main.db_editor_page') }}">Редактор БД</a>
+        <a href="{{ url_for('main.logs_page') }}">Логи</a>
+        <a href="{{ url_for('main.users_page') }}">Профиль</a>
+        {% if current_user.is_authenticated and current_user.role == 'main_admin' %}
+        <a href="{{ url_for('admin_pages.users_page') }}">Администрирование</a>
+        <a href="{{ url_for('admin_pages.settings_page') }}">Системные настройки</a>
+        <a href="{{ url_for('admin_pages.audit_page') }}">Журнал действий</a>
+        {% endif %}
+        <a href="{{ url_for('auth_web.logout') }}">Выход</a>
+    </nav>
+</header>
+
+<main class="container">
+    {% if current_user.is_authenticated %}
+    <div id="bot-stopped-banner" class="banner banner-danger hidden">
+        Бот остановлен — автоматическая отправка приостановлена
+    </div>
+    <div id="limit-banner" class="banner banner-danger hidden"></div>
+    {% endif %}
+    <div id="flash-area">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
+    </div>
+    {% block content %}{% endblock %}
+</main>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+<script>
+    (function () {
+        const toggle = document.getElementById('nav-toggle');
+        const nav = document.getElementById('main-nav');
+        if (!toggle || !nav) return;
+        toggle.addEventListener('click', () => {
+            const open = nav.classList.toggle('open');
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            toggle.setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
+        });
+        nav.querySelectorAll('a').forEach((link) => {
+            link.addEventListener('click', () => {
+                nav.classList.remove('open');
+                toggle.setAttribute('aria-expanded', 'false');
+            });
+        });
+    })();
+</script>
+{% if current_user.is_authenticated %}
+<script>
+    async function refreshLimitBanner() {
+        try {
+            const limit = await apiGet('/api/limit');
+            const banner = document.getElementById('limit-banner');
+            if (!banner || !limit || limit.unlimited) {
+                if (banner) banner.classList.add('hidden');
+                return;
+            }
+            if (limit.exhausted) {
+                banner.textContent = `Месячный лимит исчерпан (${limit.monthly_sent} / ${limit.monthly_limit}). Сброс: ${limit.next_reset_at || '—'}`;
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
+        } catch (e) { /* игнорируем */ }
+    }
+    document.addEventListener('DOMContentLoaded', refreshLimitBanner);
+    if (window.io) {
+        const limitSocket = io();
+        limitSocket.on('limit_exhausted', () => refreshLimitBanner());
+    }
+</script>
+{% endif %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

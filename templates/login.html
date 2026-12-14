@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Вход — Telegram Forwarding Bot</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="login-body">
+<div class="login-card">
+    <h1>Telegram Forwarding Bot</h1>
+    <p class="muted">Вход в панель управления</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
+    <form method="post">
+        <label>Логин
+            <input type="text" name="username" required autofocus>
+        </label>
+        <label>Пароль
+            <input type="password" name="password" required>
+        </label>
+        <label class="checkbox">
+            <input type="checkbox" name="remember"> Запомнить меня
+        </label>
+        <button type="submit" class="btn btn-primary">Войти</button>
+    </form>
+</div>
+</body>
+</html>

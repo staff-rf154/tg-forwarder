@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Системные настройки — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Системные настройки</h1>
+<p class="muted">Общие для всех пользователей параметры.</p>
+
+<section class="card">
+    <div class="form-grid">
+        <label>ID приложения Telegram (API_ID)
+            <input type="number" id="s-telegram_api_id" placeholder="12345678">
+        </label>
+        <label>Секретный ключ Telegram (API_HASH)
+            <input type="text" id="s-telegram_api_hash" autocomplete="off">
+        </label>
+        <label>Часовой пояс
+            <input type="text" id="s-timezone" placeholder="Europe/Moscow">
+        </label>
+        <label>Максимальный размер медиафайла, байт
+            <input type="number" id="s-max_media_size" min="0">
+        </label>
+        <label>Лимит отправки по умолчанию (подсказка)
+            <input type="number" id="s-default_monthly_limit" min="0">
+        </label>
+        <label>Время рассылки по умолчанию
+            <input type="text" id="s-default_schedule_times" placeholder="09:00">
+        </label>
+        <label>Время ежедневного отчёта
+            <input type="text" id="s-report_time" placeholder="23:59">
+        </label>
+        <label>Порог низкой очереди
+            <input type="number" id="s-low_queue_threshold" min="0">
+        </label>
+    </div>
+    <p class="muted">API_ID и API_HASH задаются на my.telegram.org.
+        Время указывается в выбранном часовом поясе.</p>
+    <button class="btn btn-primary" id="save-settings">Сохранить настройки</button>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+    const KEYS = [
+        'telegram_api_id', 'telegram_api_hash', 'timezone', 'max_media_size',
+        'default_monthly_limit', 'default_schedule_times', 'report_time',
+        'low_queue_threshold'
+    ];
+
+    async function loadSettings() {
+        const data = await apiGet('/api/admin/settings');
+        KEYS.forEach(key => {
+            const el = document.getElementById(`s-${key}`);
+            if (el) el.value = data[key] ?? '';
+        });
+    }
+
+    document.getElementById('save-settings').onclick = async () => {
+        const payload = {};
+        KEYS.forEach(key => {
+            const el = document.getElementById(`s-${key}`);
+            if (el) payload[key] = el.value;
+        });
+        await apiPost('/api/admin/settings', payload);
+        notify('Настройки сохранены');
+    };
+
+    loadSettings();
+</script>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Логи и аудит — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Логи и аудит</h1>
+
+<section class="card">
+    <div class="filters">
+        <select id="log-level">
+            <option value="">Все уровни</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+        </select>
+        <input type="text" id="log-query" placeholder="Поиск по сообщению или контексту">
+        <input type="datetime-local" id="log-date-from" title="С даты">
+        <input type="datetime-local" id="log-date-to" title="По дату">
+        <button class="btn btn-primary" id="btn-log-apply">Применить</button>
+        <button class="btn" id="btn-log-reset">Сброс</button>
+    </div>
+    <div class="tabs">
+        <button class="btn tab-btn tab-active" data-tab="logs">Логи</button>
+        <button class="btn tab-btn" data-tab="sent">Отправки</button>
+        <button class="btn tab-btn" data-tab="errors">Ошибки</button>
+        <button class="btn tab-btn" data-tab="audit">Аудит</button>
+    </div>
+</section>
+
+<section class="card">
+    <div class="table-wrap">
+        <table class="table table-mobile logs-table">
+            <thead id="logs-head"></thead>
+            <tbody id="logs-body">
+                <tr><td class="muted">Загрузка…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pagination">
+        <button class="btn" id="log-prev">Назад</button>
+        <span id="log-page-info">Страница 1</span>
+        <button class="btn" id="log-next">Вперёд</button>
+    </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/logs.js') }}"></script>
+{% endblock %}

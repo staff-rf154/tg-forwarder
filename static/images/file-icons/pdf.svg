@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <path d="M16 4h24l12 12v44a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z" fill="#3a1f22" stroke="#e5534b" stroke-width="2"/>
+  <path d="M40 4v12h12" fill="#e5534b"/>
+  <text x="32" y="44" font-family="Arial" font-size="13" fill="#e5534b" text-anchor="middle">PDF</text>
+</svg>

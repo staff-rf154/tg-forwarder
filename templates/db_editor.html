@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Редактор БД — Telegram Forwarding Bot{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/db_editor.css') }}">
+{% endblock %}
+{% block content %}
+<h1>Редактор БД</h1>
+
+<section class="stats-grid" id="db-stats">
+    <div class="card stat"><div class="stat-value" id="ds-total">0</div><div class="stat-label">Всего</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-loaded">0</div><div class="stat-label">Загружено</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-sent">0</div><div class="stat-label">Отправлено</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-error">0</div><div class="stat-label">Ошибок</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-edit">0</div><div class="stat-label">На редактировании</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-for-sending">0</div><div class="stat-label">К отправке</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-media">0</div><div class="stat-label">Медиа</div></div>
+    <div class="card stat"><div class="stat-value" id="ds-size">0</div><div class="stat-label">Размер БД</div></div>
+</section>
+
+<section class="card">
+    <h2>Найти и заменить текст</h2>
+    <p class="muted">
+        Точное совпадение с учётом регистра, пробелов и символов.
+        В режиме «только в конце» хвостовые пробелы и переводы строк учитываются.
+    </p>
+    <div class="filters">
+        <input type="text" id="replace-find" placeholder="Что найти">
+        <input type="text" id="replace-with" placeholder="На что заменить">
+        <label class="checkbox">
+            <input type="checkbox" id="replace-end-only" checked> только в конце сообщения
+        </label>
+        <button class="btn" id="btn-replace-preview">Проверить</button>
+        <button class="btn btn-danger" id="btn-replace">Заменить</button>
+    </div>
+    <p id="replace-result" class="muted"></p>
+</section>
+
+<section class="card">
+    <div class="filters">
+        <select id="filter-source"><option value="">Все источники</option></select>
+        <select id="filter-status">
+            <option value="">Все статусы</option>
+            <option value="loaded">Загружено</option>
+            <option value="sent">Отправлено</option>
+            <option value="error">Ошибка</option>
+            <option value="edit">На редактировании</option>
+            <option value="for_sending">К отправке</option>
+        </select>
+        <select id="filter-media">
+            <option value="">Все типы</option>
+            <option value="photo">Фото</option>
+            <option value="video">Видео</option>
+            <option value="document">Документ</option>
+            <option value="text">Текст</option>
+        </select>
+        <input type="text" id="search-input" placeholder="Поиск по тексту">
+        <button class="btn btn-primary" id="btn-search">Найти</button>
+        <button class="btn" id="btn-reset">Сброс</button>
+    </div>
+    <div class="filters">
+        <button class="btn btn-primary" id="btn-add">Добавить запись</button>
+        <button class="btn btn-danger" id="btn-delete-selected">Удалить выбранные</button>
+        <button class="btn" id="btn-edit-selected">На редактирование (выбранные)</button>
+        <button class="btn" id="btn-edit-found">На редактирование (найденные)</button>
+        <button class="btn" id="btn-queue-selected">В очередь выбранные</button>
+        <button class="btn" id="btn-queue-found">В очередь найденные</button>
+        <button class="btn btn-primary" id="btn-publish-now">Опубликовать сейчас</button>
+        <button class="btn btn-danger" id="btn-clear-db">Очистка БД</button>
+        <a class="btn" href="/api/db/export">Экспорт</a>
+        <label class="btn">Импорт<input type="file" id="import-file" hidden accept=".dump,.sql,.backup"></label>
+    </div>
+    <div class="filters">
+        <input type="date" id="schedule-date">
+        <button class="btn" id="btn-schedule-selected">Дата выбранным</button>
+        <button class="btn" id="btn-schedule-found">Дата найденным</button>
+        <button class="btn btn-danger" id="btn-schedule-clear">Снять дату с выбранных</button>
+    </div>
+</section>
+
+<section class="card">
+    <div class="table-wrap">
+        <table class="table table-mobile db-table">
+            <thead>
+            <tr>
+                <th><input type="checkbox" id="select-all" aria-label="Выбрать все"></th>
+                <th>ID</th>
+                <th>Источник</th>
+                <th>Дата сообщения</th>
+                <th>Текст</th>
+                <th>Тип</th>
+                <th>Превью</th>
+                <th>Статус</th>
+                <th>Дата отправки</th>
+                <th>Действия</th>
+            </tr>
+            </thead>
+            <tbody id="records-body"></tbody>
+        </table>
+    </div>
+    <div class="pagination">
+        <button class="btn" id="prev-page">Назад</button>
+        <span id="page-info">Страница 1</span>
+        <button class="btn" id="next-page">Вперёд</button>
+    </div>
+</section>
+
+<div class="modal hidden" id="edit-modal">
+    <div class="modal-card">
+        <h2 id="edit-title">Запись</h2>
+        <label>Источник<input type="text" id="edit-source"></label>
+        <label>Текст<textarea id="edit-caption" rows="5"></textarea></label>
+        <label>Статус
+            <select id="edit-status">
+                <option value="loaded">Загружено</option>
+                <option value="sent">Отправлено</option>
+                <option value="error">Ошибка</option>
+                <option value="edit">На редактировании</option>
+                <option value="for_sending">К отправке</option>
+            </select>
+        </label>
+        <label>Дата отправки
+            <input type="date" id="edit-scheduled-date">
+        </label>
+        <label>Тип медиа
+            <select id="edit-media-type">
+                <option value="">—</option>
+                <option value="photo">Фото</option>
+                <option value="video">Видео</option>
+                <option value="document">Документ</option>
+                <option value="text">Текст</option>
+            </select>
+        </label>
+        <div class="edit-media-block">
+            <div id="edit-current-media" class="edit-media-preview muted">Медиа нет</div>
+            <div class="btn-row">
+                <button class="btn btn-danger btn-small hidden" id="btn-remove-media">Удалить медиа</button>
+            </div>
+        </div>
+        <label>Заменить медиа (≤ 10 МБ)<input type="file" id="edit-media"></label>
+        <div class="btn-row">
+            <button class="btn btn-primary" id="save-record">Сохранить</button>
+            <button class="btn" id="cancel-edit">Отмена</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal hidden" id="media-modal">
+    <div class="modal-card media-card">
+        <div class="media-head">
+            <h2>Предпросмотр</h2>
+            <span id="media-counter" class="muted"></span>
+        </div>
+        <div id="media-preview"></div>
+        <div id="media-caption" class="media-caption"></div>
+        <div class="media-nav">
+            <button class="btn" id="media-prev">← Назад</button>
+            <button class="btn" id="media-next">Вперёд →</button>
+            <button class="btn" id="close-media">Закрыть</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/db_editor.js') }}"></script>
+{% endblock %}

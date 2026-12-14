@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Настройки — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Настройки</h1>
+
+<section class="card">
+    <h2>Telegram API</h2>
+    <div class="form-grid">
+        <label>API_ID
+            <input type="number" id="api-id" placeholder="12345678">
+        </label>
+        <label>API_HASH
+            <input type="text" id="api-hash" placeholder="оставьте пустым, чтобы не менять">
+        </label>
+    </div>
+    <p class="muted">API_HASH сохранён: <span id="api-hash-set">—</span>. Изменения применяются после перезапуска контейнера.</p>
+</section>
+
+<section class="card">
+    <h2>Источники</h2>
+    <div class="input-row">
+        <input type="text" id="source-input" placeholder="@channel или ID канала">
+        <button class="btn btn-primary" id="add-source">Добавить</button>
+    </div>
+    <ul id="sources-list" class="chip-list"></ul>
+</section>
+
+<section class="card">
+    <h2>Целевые каналы</h2>
+    <div class="form-grid">
+        <label>Канал
+            <input type="text" id="channel-input" placeholder="@target_channel">
+        </label>
+        <label>Расписание (через запятую)
+            <input type="text" id="channel-schedule" value="09:00">
+        </label>
+        <label>Режим
+            <select id="channel-mode">
+                <option value="round_robin">По очереди</option>
+                <option value="random">Случайно</option>
+            </select>
+        </label>
+    </div>
+    <button class="btn btn-primary" id="add-channel">Добавить канал</button>
+    <div class="table-wrap">
+        <table class="table table-mobile" id="channels-table">
+            <thead>
+                <tr><th>Канал</th><th>Расписание</th><th>Режим</th><th>Права</th><th>Активен</th><th>Действия</th></tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Ежедневный отчёт</h2>
+    <div class="form-grid">
+        <label>Резервный получатель (ID или @username)
+            <input type="text" id="report-admin-chat" placeholder="например 123456789">
+        </label>
+        <label>Время отправки
+            <input type="text" id="report-time" placeholder="23:59">
+        </label>
+        <label class="checkbox">
+            <input type="checkbox" id="report-enabled"> Отправлять ежедневно
+        </label>
+    </div>
+    <p class="muted">Основной получатель задаётся в профиле:
+        «Пользователи → Мой профиль». Это поле используется, только если
+        контакт в профиле не задан; затем берётся ADMIN_CHAT_ID из .env.
+        Время указывается в часовом поясе приложения.</p>
+</section>
+
+<section class="card">
+    <h2>Общие</h2>
+    <div class="form-grid">
+        <label>Режим по умолчанию
+            <select id="default-mode">
+                <option value="round_robin">По очереди</option>
+                <option value="random">Случайно</option>
+            </select>
+        </label>
+        <label>Расписание по умолчанию
+            <input type="text" id="default-schedule" placeholder="09:00">
+        </label>
+    </div>
+    <button class="btn btn-primary" id="save-settings">Сохранить настройки</button>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+    let sources = [];
+    let channels = [];
+
+    async function loadSettings() {
+        const data = await apiGet('/api/settings');
+        sources = data.sources || [];
+        channels = data.channels || [];
+        document.getElementById('api-id').value = data.api_id || '';
+        document.getElementById('api-hash-set').textContent = data.api_hash_set ? 'да' : 'нет';
+        document.getElementById('default-mode').value = data.settings.distribution_mode || 'round_robin';
+        document.getElementById('default-schedule').value = data.settings.default_schedule_times || '09:00';
+        document.getElementById('report-admin-chat').value = data.settings.admin_chat_id || '';
+        document.getElementById('report-time').value = data.settings.report_time || '23:59';
+        document.getElementById('report-enabled').checked =
+            data.settings.report_enabled !== 'false';
+        renderSources();
+        renderChannels();
+    }
+
+    function renderSources() {
+        const list = document.getElementById('sources-list');
+        if (!sources.length) { list.innerHTML = '<li class="muted">Источники не добавлены</li>'; return; }
+        list.innerHTML = sources.map((s, i) =>
+            `<li class="chip">${s}<button class="chip-remove" data-index="${i}">×</button></li>`
+        ).join('');
+        list.querySelectorAll('.chip-remove').forEach(btn => {
+            btn.onclick = () => { sources.splice(Number(btn.dataset.index), 1); renderSources(); };
+        });
+    }
+
+    function renderChannels() {
+        const tbody = document.querySelector('#channels-table tbody');
+        if (!channels.length) { tbody.innerHTML = '<tr><td colspan="6" class="muted">Каналы не добавлены</td></tr>'; return; }
+        const modeLabel = (value) => value === 'random' ? 'Случайно' : 'По очереди';
+        tbody.innerHTML = channels.map(c => `
+            <tr>
+                <td data-label="Канал">${escapeHtml(c.channel_username)}</td>
+                <td data-label="Расписание">${escapeHtml(c.schedule_times || '—')}</td>
+                <td data-label="Режим">${modeLabel(c.distribution_mode)}</td>
+                <td data-label="Права">${c.can_post ? 'Есть' : 'Нет'}</td>
+                <td data-label="Активен">${c.is_active ? 'Да' : 'Нет'}</td>
+                <td class="actions-cell">
+                    <button class="btn btn-small" data-edit-channel="${c.id}">Изменить</button>
+                    <button class="btn btn-small" data-toggle="${c.id}">Вкл/выкл</button>
+                    <button class="btn btn-small btn-danger" data-delete="${c.id}">Удалить</button>
+                </td>
+            </tr>
+        `).join('');
+        tbody.querySelectorAll('[data-edit-channel]').forEach(btn => {
+            btn.onclick = async () => {
+                const channel = channels.find(c => c.id === Number(btn.dataset.editChannel));
+                const schedule = prompt('Расписание (через запятую):', channel.schedule_times || '09:00');
+                if (schedule === null) return;
+                const mode = prompt('Режим: round_robin — по очереди, random — случайно', channel.distribution_mode || 'round_robin');
+                if (mode === null) return;
+                await apiPost(`/api/channels/${channel.id}/update`, {
+                    schedule_times: schedule,
+                    distribution_mode: mode,
+                    is_active: channel.is_active,
+                });
+                loadSettings();
+            };
+        });
+        tbody.querySelectorAll('[data-toggle]').forEach(btn => {
+            btn.onclick = async () => {
+                await apiPost(`/api/channels/${btn.dataset.toggle}/toggle`);
+                loadSettings();
+            };
+        });
+        tbody.querySelectorAll('[data-delete]').forEach(btn => {
+            btn.onclick = async () => {
+                if (!confirm('Удалить канал?')) return;
+                await apiPost(`/api/channels/${btn.dataset.delete}/delete`);
+                loadSettings();
+            };
+        });
+    }
+
+    document.getElementById('add-source').onclick = () => {
+        const input = document.getElementById('source-input');
+        const value = input.value.trim();
+        if (!value) return;
+        if (!sources.includes(value)) sources.push(value);
+        input.value = '';
+        renderSources();
+    };
+
+    document.getElementById('add-channel').onclick = async () => {
+        const username = document.getElementById('channel-input').value.trim();
+        if (!username) return;
+        const res = await apiPost('/api/channels/add', {
+            channel_username: username,
+            schedule_times: document.getElementById('channel-schedule').value.trim(),
+            distribution_mode: document.getElementById('channel-mode').value,
+        });
+        if (res && res.warning) notify(res.warning, 'warning');
+        document.getElementById('channel-input').value = '';
+        loadSettings();
+    };
+
+    document.getElementById('save-settings').onclick = async () => {
+        await apiPost('/api/settings', {
+            sources: sources,
+            api_id: document.getElementById('api-id').value.trim() || undefined,
+            api_hash: document.getElementById('api-hash').value.trim() || undefined,
+            distribution_mode: document.getElementById('default-mode').value,
+            default_schedule_times: document.getElementById('default-schedule').value.trim(),
+            admin_chat_id: document.getElementById('report-admin-chat').value.trim(),
+            report_time: document.getElementById('report-time').value.trim() || '23:59',
+            report_enabled: document.getElementById('report-enabled').checked,
+        });
+        notify('Настройки сохранены');
+        loadSettings();
+    };
+
+    loadSettings();
+</script>
+{% endblock %}

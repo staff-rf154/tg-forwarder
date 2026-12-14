@@ -1,0 +1,10 @@
+.env
+logs/*.log*
+!logs/.gitkeep
+forwarding_db/backups/*
+!forwarding_db/backups/.gitkeep
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+.idea/

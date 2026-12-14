@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Пользователи — Telegram Forwarding Bot{% endblock %}
+{% block content %}
+<h1>Пользователи</h1>
+
+<section class="card">
+    <h2>Мой профиль</h2>
+    <p class="muted">Контакт для ежедневного отчёта и уведомлений о низкой очереди.</p>
+    <div class="form-grid">
+        <label>Telegram ID или @username
+            <input type="text" id="profile-contact" placeholder="например 123456789">
+        </label>
+    </div>
+    <button class="btn btn-primary" id="save-profile">Сохранить профиль</button>
+</section>
+
+{% if current_user.role == 'main_admin' %}
+<section class="card">
+    <h2>Пользователи системы</h2>
+    <p class="muted">Полное управление — в разделе <a href="{{ url_for('admin_pages.users_page') }}">Администрирование</a>.</p>
+    <div class="table-wrap">
+        <table class="table table-mobile" id="users-table">
+            <thead><tr><th>ID</th><th>Логин</th><th>Роль</th><th>Контакт в Telegram</th><th>Создан</th><th>Действия</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Добавить пользователя</h2>
+    <div class="form-grid">
+        <label>Логин<input type="text" id="new-username"></label>
+        <label>Пароль<input type="password" id="new-password"></label>
+    </div>
+    <button class="btn btn-primary" id="create-user">Создать</button>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+    async function loadProfile() {
+        const profile = await apiGet('/api/profile');
+        document.getElementById('profile-contact').value = profile.telegram_contact || '';
+    }
+
+    const IS_ADMIN = {{ 'true' if current_user.role == 'main_admin' else 'false' }};
+
+    document.getElementById('save-profile').onclick = async () => {
+        const contact = document.getElementById('profile-contact').value.trim();
+        await apiPost('/api/profile', { telegram_contact: contact });
+        notify('Профиль сохранён');
+        if (IS_ADMIN) loadUsers();
+    };
+
+    async function loadUsers() {
+        if (!IS_ADMIN) return;
+        const users = await apiGet('/api/users');
+        const tbody = document.querySelector('#users-table tbody');
+        tbody.innerHTML = users.map(u => `
+            <tr>
+                <td data-label="ID">${escapeHtml(u.id)}</td>
+                <td data-label="Логин">${escapeHtml(u.username)}</td>
+                <td data-label="Роль">${escapeHtml(roleLabel(u.role))}</td>
+                <td data-label="Контакт в Telegram">${escapeHtml(u.telegram_contact || '—')}</td>
+                <td data-label="Создан">${escapeHtml(formatDateTime(u.created_at))}</td>
+                <td class="actions-cell">
+                    <button class="btn btn-small" data-password="${u.id}">Сменить пароль</button>
+                    <button class="btn btn-small btn-danger" data-delete="${u.id}">Удалить</button>
+                </td>
+            </tr>
+        `).join('') || '<tr><td colspan="6" class="muted">Пользователей нет</td></tr>';
+        tbody.querySelectorAll('[data-delete]').forEach(btn => {
+            btn.onclick = async () => {
+                if (!confirm('Удалить пользователя?')) return;
+                await apiPost(`/api/users/${btn.dataset.delete}/delete`);
+                loadUsers();
+            };
+        });
+        tbody.querySelectorAll('[data-password]').forEach(btn => {
+            btn.onclick = async () => {
+                const password = prompt('Новый пароль:');
+                if (!password) return;
+                await apiPost(`/api/users/${btn.dataset.password}/password`, { password });
+                notify('Пароль изменён');
+            };
+        });
+    }
+
+    const createBtn = document.getElementById('create-user');
+    if (createBtn) createBtn.onclick = async () => {
+        const username = document.getElementById('new-username').value.trim();
+        const password = document.getElementById('new-password').value;
+        if (!username || !password) return notify('Введите логин и пароль', 'error');
+        await apiPost('/api/users', { username, password });
+        document.getElementById('new-username').value = '';
+        document.getElementById('new-password').value = '';
+        notify('Пользователь создан');
+        loadUsers();
+    };
+
+    loadProfile();
+    loadUsers();
+</script>
+{% endblock %}
