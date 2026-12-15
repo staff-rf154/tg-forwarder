@@ -30,7 +30,10 @@ class TestQueueSource(unittest.TestCase):
         self.assertIn("status = 'for_sending'", source)
         self.assertIn("scheduled_date <= (NOW() AT TIME ZONE %s)::date", source)
         self.assertIn("ORDER BY scheduled_date, message_date", source)
-        self.assertIn("scheduled_date IS NULL ORDER BY random()", source)
+        self.assertIn('mode == "scheduled"', source)
+        self.assertIn("ORDER BY random()", source)
+        self.assertIn("ORDER BY message_date NULLS LAST, message_id, id", source)
+        self.assertNotIn("rr_index", source)
         self.assertIn('skipped": "not_for_sending"', source)
         self.assertNotIn("status = 'loaded' AND (is_album", source)
 

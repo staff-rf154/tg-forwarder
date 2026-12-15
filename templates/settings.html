@@ -36,7 +36,8 @@
         </label>
         <label>Режим
             <select id="channel-mode">
-                <option value="round_robin">По очереди</option>
+                <option value="round_robin">По очереди (от первой к последней)</option>
+                <option value="scheduled">Только запланированные</option>
                 <option value="random">Случайно</option>
             </select>
         </label>
@@ -76,7 +77,8 @@
     <div class="form-grid">
         <label>Режим по умолчанию
             <select id="default-mode">
-                <option value="round_robin">По очереди</option>
+                <option value="round_robin">По очереди (от первой к последней)</option>
+                <option value="scheduled">Только запланированные</option>
                 <option value="random">Случайно</option>
             </select>
         </label>
@@ -122,7 +124,11 @@
     function renderChannels() {
         const tbody = document.querySelector('#channels-table tbody');
         if (!channels.length) { tbody.innerHTML = '<tr><td colspan="6" class="muted">Каналы не добавлены</td></tr>'; return; }
-        const modeLabel = (value) => value === 'random' ? 'Случайно' : 'По очереди';
+        const modeLabel = (value) => ({
+            random: 'Случайно',
+            scheduled: 'Только запланированные',
+            round_robin: 'По очереди (от первой к последней)',
+        }[value] || value);
         tbody.innerHTML = channels.map(c => `
             <tr>
                 <td data-label="Канал">${escapeHtml(c.channel_username)}</td>
@@ -142,7 +148,11 @@
                 const channel = channels.find(c => c.id === Number(btn.dataset.editChannel));
                 const schedule = prompt('Расписание (через запятую):', channel.schedule_times || '09:00');
                 if (schedule === null) return;
-                const mode = prompt('Режим: round_robin — по очереди, random — случайно', channel.distribution_mode || 'round_robin');
+                const mode = prompt(
+                    'Режим: round_robin — от первой к последней, ' +
+                    'scheduled — только запланированные, random — случайно',
+                    channel.distribution_mode || 'round_robin'
+                );
                 if (mode === null) return;
                 await apiPost(`/api/channels/${channel.id}/update`, {
                     schedule_times: schedule,

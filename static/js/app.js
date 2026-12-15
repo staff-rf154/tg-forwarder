@@ -24,6 +24,8 @@ const ACTION_LABELS = {
     toggle_user: 'Включение или отключение',
     edit_user_db: 'Изменение БД пользователя',
     update_settings: 'Изменение системных настроек',
+    update_ssl: 'Обновление SSL-сертификата',
+    restart_app: 'Перезапуск приложения',
     migration: 'Миграция данных',
     login_failed: 'Неудачный вход',
 };
@@ -56,6 +58,12 @@ const DETAIL_LABELS = {
     source_db: 'Исходная БД',
     tables: 'Таблицы',
     action: 'Операция',
+    cert_subject: 'Сертификат',
+    fingerprint: 'Отпечаток SHA-256',
+    backup: 'Резервная копия',
+    source_chat: 'Источник',
+    target_channel: 'Получатель',
+    count: 'Сообщений',
 };
 
 function escapeHtml(value) {

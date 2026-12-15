@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Интерактивная установка Telegram Forwarding Bot v4.0
+# Интерактивная установка Telegram Forwarding Bot (только HTTPS)
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -20,6 +20,8 @@ for arg in "$@"; do
         --non-interactive) NON_INTERACTIVE=1 ;;
         -h|--help)
             echo "Использование: $0 [--non-interactive]"
+            echo "Переменные: HTTPS_PORT, SSL_MODE=selfsigned|files,"
+            echo "SSL_HOSTNAME, SSL_CERT_PATH, SSL_KEY_PATH"
             exit 0
             ;;
     esac
@@ -94,8 +96,186 @@ ask_int() {
     done
 }
 
+ask_port() {
+    local prompt="$1" default="$2" value
+    while true; do
+        value=$(ask_int "$prompt" "$default")
+        if (( value >= 1 && value <= 65535 )); then
+            echo "$value"
+            return
+        fi
+        warn "Порт должен быть от 1 до 65535"
+        [[ "$NON_INTERACTIVE" -eq 1 ]] && exit 1
+    done
+}
+
+set_env_key() {
+    local key="$1" value="$2"
+    if grep -q "^${key}=" "$ENV_FILE"; then
+        sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+    else
+        echo "${key}=${value}" >> "$ENV_FILE"
+    fi
+}
+
+ssl_pair_valid() {
+    local cert="$1" key="$2"
+    python3 - "$cert" "$key" <<'PY' >/dev/null 2>&1
+import ssl
+import sys
+
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(sys.argv[1], sys.argv[2])
+PY
+}
+
+default_ssl_name() {
+    local ip
+    ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    if [[ -n "$ip" ]]; then
+        echo "$ip"
+        return
+    fi
+    hostname -f 2>/dev/null || hostname
+}
+
+add_san_name() {
+    local value="$1" san="$2"
+    [[ -z "$value" ]] && { echo "$san"; return; }
+    if [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "${san},IP:${value}"
+    else
+        echo "${san},DNS:${value}"
+    fi
+}
+
+generate_self_signed() {
+    local name="$1"
+    local san="DNS:localhost,IP:127.0.0.1"
+    san=$(add_san_name "$name" "$san")
+    san=$(add_san_name "$(hostname -f 2>/dev/null || true)" "$san")
+    san=$(add_san_name "$(hostname -I 2>/dev/null | awk '{print $1}')" "$san")
+
+    need openssl
+    mkdir -p "$SSL_DIR"
+    local cnf="$SSL_DIR/openssl.cnf"
+    cat > "$cnf" <<CNF
+[req]
+distinguished_name = dn
+x509_extensions = v3_req
+prompt = no
+[dn]
+CN = $name
+[v3_req]
+subjectAltName = $san
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+CNF
+    openssl req -x509 -nodes -newkey rsa:2048 -sha256 -days 825 \
+        -keyout "$SSL_DIR/server.key" -out "$SSL_DIR/server.crt" \
+        -config "$cnf"
+    rm -f "$cnf"
+    SSL_SELF_SIGNED=1
+    ok "Самоподписанный сертификат создан: CN=$name"
+}
+
+backup_ssl() {
+    local stamp
+    stamp=$(date +%Y%m%d_%H%M%S)
+    if [[ -f "$SSL_DIR/server.crt" || -f "$SSL_DIR/server.key" ]]; then
+        mkdir -p "$SSL_DIR/backups/$stamp"
+        chmod 700 "$SSL_DIR/backups" "$SSL_DIR/backups/$stamp"
+        [[ -f "$SSL_DIR/server.crt" ]] && cp -p "$SSL_DIR/server.crt" "$SSL_DIR/backups/$stamp/"
+        [[ -f "$SSL_DIR/server.key" ]] && cp -p "$SSL_DIR/server.key" "$SSL_DIR/backups/$stamp/"
+    fi
+}
+
+install_cert_files() {
+    local src_cert="$1" src_key="$2"
+    [[ -r "$src_cert" ]] || { err "Не читается сертификат: $src_cert"; exit 1; }
+    [[ -r "$src_key" ]] || { err "Не читается ключ: $src_key"; exit 1; }
+
+    mkdir -p "$SSL_DIR"
+    local tmp_cert="$SSL_DIR/.install.crt"
+    local tmp_key="$SSL_DIR/.install.key"
+    install -m 644 "$src_cert" "$tmp_cert"
+    install -m 600 "$src_key" "$tmp_key"
+    if ! ssl_pair_valid "$tmp_cert" "$tmp_key"; then
+        rm -f "$tmp_cert" "$tmp_key"
+        err "Сертификат и ключ не подходят друг другу"
+        exit 1
+    fi
+    backup_ssl
+    mv "$tmp_cert" "$SSL_DIR/server.crt"
+    mv "$tmp_key" "$SSL_DIR/server.key"
+    SSL_SELF_SIGNED=0
+    ok "Указанный сертификат установлен"
+}
+
+configure_https() {
+    HTTPS_PORT=$(ask_port "Порт HTTPS" "${HTTPS_PORT:-8443}")
+    SSL_DIR="ssl"
+    mkdir -p "$SSL_DIR"
+    chmod 700 "$SSL_DIR"
+
+    local need_cert=1
+    if [[ -s "$SSL_DIR/server.crt" && -s "$SSL_DIR/server.key" ]] \
+        && ssl_pair_valid "$SSL_DIR/server.crt" "$SSL_DIR/server.key"; then
+        info "Найден действующий сертификат: $SSL_DIR/server.crt"
+        need_cert=0
+        if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+            read -r -p "Заменить сертификат? [y/N]: " replace_answer
+            case "$replace_answer" in
+                y|Y|yes|YES) need_cert=1 ;;
+            esac
+        fi
+    fi
+
+    if [[ "$need_cert" -eq 1 ]]; then
+        if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
+            SSL_MODE="${SSL_MODE:-selfsigned}"
+        else
+            local mode_answer
+            read -r -p "Сертификат: [1] самоподписанный, [2] указать файлы [1]: " mode_answer
+            case "${mode_answer:-1}" in
+                2) SSL_MODE="files" ;;
+                *) SSL_MODE="selfsigned" ;;
+            esac
+        fi
+        case "$SSL_MODE" in
+            files)
+                local cert_path key_path
+                cert_path=$(ask_required "Путь к сертификату (PEM)" "${SSL_CERT_PATH:-}")
+                key_path=$(ask_required "Путь к закрытому ключу (PEM)" "${SSL_KEY_PATH:-}")
+                install_cert_files "$cert_path" "$key_path"
+                ;;
+            selfsigned)
+                local ssl_name
+                ssl_name=$(ask "Домен или IP для сертификата" \
+                    "${SSL_HOSTNAME:-$(default_ssl_name)}")
+                backup_ssl
+                generate_self_signed "$ssl_name"
+                ;;
+            *)
+                err "Неизвестный SSL_MODE: $SSL_MODE (ожидается selfsigned или files)"
+                exit 1
+                ;;
+        esac
+    fi
+
+    chmod 700 "$SSL_DIR"
+    chmod 600 "$SSL_DIR/server.key"
+    chmod 644 "$SSL_DIR/server.crt"
+    set_env_key "HTTPS_ENABLED" "true"
+    set_env_key "HTTPS_PORT" "$HTTPS_PORT"
+    set_env_key "SSL_CERT_FILE" "ssl/server.crt"
+    set_env_key "SSL_KEY_FILE" "ssl/server.key"
+}
+
 info "Проверка окружения"
 need docker
+need python3
 if ! docker compose version >/dev/null 2>&1; then
     err "Не найден docker compose (v2)"
     exit 1
@@ -126,7 +306,6 @@ if [[ "$OVERWRITE" -eq 1 ]]; then
     API_ID=$(ask_int "API_ID (Telegram)" "${API_ID:-}")
     API_HASH=$(ask_required "API_HASH" "${API_HASH:-}")
     ADMIN_CHAT_ID=$(ask_int "ADMIN_CHAT_ID" "${ADMIN_CHAT_ID:-0}")
-    APP_PORT=$(ask_int "Порт приложения (APP_PORT)" "${APP_PORT:-8000}")
     TIMEZONE=$(ask "TIMEZONE" "${TIMEZONE:-Europe/Moscow}")
     if ! python3 -c "from zoneinfo import ZoneInfo; ZoneInfo('$TIMEZONE')" >/dev/null 2>&1; then
         err "Некорректный часовой пояс: $TIMEZONE"
@@ -152,7 +331,7 @@ if [[ "$OVERWRITE" -eq 1 ]]; then
 
     SECRET_KEY=$(gen_secret)
 
-    cat > "$ENV_FILE" <<EOF
+    cat > "$ENV_FILE" <<ENVEOF
 # Telegram
 API_ID=$API_ID
 API_HASH=$API_HASH
@@ -166,8 +345,11 @@ POSTGRES_USER=$POSTGRES_USER
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 POSTGRES_DB=$POSTGRES_DB
 
-# Приложение
-APP_PORT=$APP_PORT
+# Приложение (доступ только по HTTPS)
+HTTPS_ENABLED=true
+HTTPS_PORT=${HTTPS_PORT:-8443}
+SSL_CERT_FILE=ssl/server.crt
+SSL_KEY_FILE=ssl/server.key
 TIMEZONE=$TIMEZONE
 SECRET_KEY=$SECRET_KEY
 MAX_MEDIA_SIZE=10485760
@@ -177,7 +359,7 @@ SYSTEM_DB=$SYSTEM_DB
 MAIN_ADMIN_USERNAME=$MAIN_ADMIN_USERNAME
 MAIN_ADMIN_PASSWORD=$MAIN_ADMIN_PASSWORD
 DEFAULT_MONTHLY_LIMIT=$DEFAULT_MONTHLY_LIMIT
-EOF
+ENVEOF
     chmod 600 "$ENV_FILE"
     ok "Файл .env создан"
 else
@@ -191,6 +373,11 @@ else
     SYSTEM_DB="${SYSTEM_DB:-forwarding_system}"
     DEFAULT_MONTHLY_LIMIT="${DEFAULT_MONTHLY_LIMIT:-0}"
 fi
+
+info "Настройка HTTPS"
+SSL_SELF_SIGNED=0
+configure_https
+chmod 600 "$ENV_FILE"
 
 info "Сборка и запуск контейнеров"
 docker compose up -d --build
@@ -229,10 +416,14 @@ esac
 
 echo
 ok "Установка завершена"
-echo -e "  URL:        ${GREEN}http://localhost:${APP_PORT:-8000}${NC}"
+echo -e "  URL:        ${GREEN}https://localhost:${HTTPS_PORT}${NC}"
 echo -e "  Логин:      ${GREEN}${MAIN_ADMIN_USERNAME}${NC}"
 if [[ -n "${MAIN_ADMIN_PASSWORD:-}" ]]; then
     echo -e "  Пароль:     ${GREEN}${MAIN_ADMIN_PASSWORD}${NC}"
+fi
+if [[ "$SSL_SELF_SIGNED" -eq 1 ]]; then
+    warn "Используется самоподписанный сертификат: браузер покажет предупреждение."
+    warn "Заменить сертификат можно в разделе «Системные настройки» под главным админом."
 fi
 echo
 echo "Команды:"

@@ -13,7 +13,7 @@ from flask import (
 )
 from flask_login import current_user, login_required
 
-from .. import audit, database, limits
+from .. import audit, database, limits, ssl_utils
 from ..config import Config
 from ..models import statistics
 from ..models.user import (
@@ -528,6 +528,55 @@ def audit_export():
         mimetype=mimetype,
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+@admin_api_bp.route("/ssl")
+@main_admin_required
+def ssl_status():
+    return jsonify(ssl_utils.status())
+
+
+@admin_api_bp.route("/ssl", methods=["POST"])
+@main_admin_required
+def ssl_upload():
+    cert = request.files.get("cert")
+    key = request.files.get("key")
+    if not cert or not key:
+        return _error("Нужно выбрать сертификат и закрытый ключ")
+    try:
+        result = ssl_utils.save_certificate(cert.read(), key.read())
+    except ValueError as exc:
+        return _error(str(exc))
+    except Exception:
+        log.exception("Ошибка сохранения SSL-сертификата")
+        return _error("Не удалось сохранить сертификат", 500)
+    status = ssl_utils.status()
+    audit.log_admin_action(
+        current_user.id,
+        "update_ssl",
+        details={
+            "cert_subject": status["cert"].get("subject"),
+            "fingerprint": status["cert"].get("fingerprint_sha256"),
+            "backup": result.get("backup"),
+        },
+    )
+    return jsonify(
+        {
+            "success": True,
+            "restart_required": True,
+            "restart_supported": status["restart_supported"],
+            "status": status,
+        }
+    )
+
+
+@admin_api_bp.route("/ssl/restart", methods=["POST"])
+@main_admin_required
+def ssl_restart():
+    if not ssl_utils.schedule_restart():
+        return _error("Автоматический перезапуск доступен только в Docker", 409)
+    audit.log_admin_action(current_user.id, "restart_app")
+    return jsonify({"success": True, "restarting": True})
 
 
 @admin_api_bp.route("/settings", methods=["GET", "POST"])

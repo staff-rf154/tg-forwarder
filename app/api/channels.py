@@ -10,6 +10,8 @@ from ..telegram_session import manager
 
 log = logging.getLogger("api.channels")
 
+DISTRIBUTION_MODES = ("round_robin", "random", "scheduled")
+
 channels_bp = Blueprint("channels", __name__, url_prefix="/api")
 
 
@@ -55,7 +57,7 @@ def add_channel():
 
     schedule_times = (data.get("schedule_times") or database.get_setting("default_schedule_times", "09:00")).strip()
     distribution_mode = data.get("distribution_mode") or "round_robin"
-    if distribution_mode not in ("round_robin", "random"):
+    if distribution_mode not in DISTRIBUTION_MODES:
         distribution_mode = "round_robin"
 
     warning = None
@@ -108,7 +110,7 @@ def update_channel(channel_id: int):
 
     schedule_times = data.get("schedule_times", row["schedule_times"])
     distribution_mode = data.get("distribution_mode", row["distribution_mode"])
-    if distribution_mode not in ("round_robin", "random"):
+    if distribution_mode not in DISTRIBUTION_MODES:
         distribution_mode = "round_robin"
     is_active = data.get("is_active", row["is_active"])
     if isinstance(is_active, str):

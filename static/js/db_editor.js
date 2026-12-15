@@ -85,6 +85,7 @@ function renderRecords(records, total = null) {
                 ? `<img class="thumb" src="/media/${r.id}/thumb" onerror="this.src='${iconFor(r)}'">`
                 : '<span class="muted">—</span>';
             const text = escapeHtml((r.caption || '').slice(0, 80));
+            const album = r.is_album ? '<span class="badge">Альбом</span> ' : '';
             const checked = selected.has(r.id) ? 'checked' : '';
             return `<tr>
                 <td data-label="Выбор"><input type="checkbox" class="row-check" data-id="${r.id}" ${checked} aria-label="Выбрать запись ${r.id}"></td>
@@ -92,7 +93,7 @@ function renderRecords(records, total = null) {
                 <td data-label="Источник">${escapeHtml(r.source_chat || '—')}</td>
                 <td data-label="Дата сообщения">${escapeHtml(formatDateTime(r.message_date))}</td>
                 <td data-label="Текст" class="caption-cell">${text || '—'}</td>
-                <td data-label="Тип">${escapeHtml(mediaTypeLabel(r.media_type))}</td>
+                <td data-label="Тип">${album}${escapeHtml(mediaTypeLabel(r.media_type))}</td>
                 <td data-label="Превью">${thumb}</td>
                 <td data-label="Статус"><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
                 <td data-label="Дата отправки">${escapeHtml(formatDate(r.scheduled_date))}</td>
@@ -185,7 +186,9 @@ async function openEdit(id) {
     if (id) {
         try { record = await fetchRecord(id); } catch (e) { /* оставляем из списка */ }
     }
-    document.getElementById('edit-title').textContent = id ? `Запись #${id}` : 'Новая запись';
+    const albumMark = record && record.is_album ? ' (альбом)' : '';
+    document.getElementById('edit-title').textContent =
+        id ? `Запись #${id}${albumMark}` : 'Новая запись';
     document.getElementById('edit-source').value = record ? record.source_chat : '';
     document.getElementById('edit-caption').value = record ? (record.caption || '') : '';
     document.getElementById('edit-status').value = record ? record.status : 'loaded';
@@ -384,7 +387,8 @@ document.getElementById('btn-schedule-clear').onclick = async () => {
 
 document.getElementById('btn-clear-db').onclick = async () => {
     const phrase = prompt(
-        'Полная очистка удалит сообщения, каналы, настройки и логи. ' +
+        'Очистка удалит загруженные сообщения, отправки, ошибки, статистику ' +
+        'и логи вашего профиля. Настройки и каналы сохранятся. ' +
         'Для подтверждения введите слово ОЧИСТИТЬ:'
     );
     if (phrase === null) return;
@@ -395,7 +399,7 @@ document.getElementById('btn-clear-db').onclick = async () => {
     await apiPost('/api/db/clear', { confirm: phrase.trim() });
     selected.clear();
     currentPage = 1;
-    notify('БД очищена');
+    notify('Загруженные данные очищены');
     loadSources();
     loadStats();
     loadRecords();

@@ -46,6 +46,17 @@ class Config:
 
     MAX_MEDIA_SIZE = int(os.getenv("MAX_MEDIA_SIZE", "10485760") or 10485760)
 
+    # HTTPS (только защищённый доступ)
+    HTTPS_ENABLED = env_bool("HTTPS_ENABLED", True)
+    HTTPS_PORT = int(os.getenv("HTTPS_PORT", "8443") or 8443)
+    BIND_PORT = int(os.getenv("BIND_PORT", "8000") or 8000)
+    SSL_DIR = BASE_DIR / "ssl"
+    SSL_CERT_FILE = os.getenv("SSL_CERT_FILE", "ssl/server.crt")
+    SSL_KEY_FILE = os.getenv("SSL_KEY_FILE", "ssl/server.key")
+    SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", HTTPS_ENABLED)
+    REMEMBER_COOKIE_SECURE = env_bool("REMEMBER_COOKIE_SECURE", HTTPS_ENABLED)
+    PREFERRED_URL_SCHEME = "https" if HTTPS_ENABLED else "http"
+
     INIT_ADMIN_USERNAME = os.getenv("INIT_ADMIN_USERNAME", "admin")
     INIT_ADMIN_PASSWORD = os.getenv("INIT_ADMIN_PASSWORD", "change_me")
 
@@ -69,3 +80,16 @@ class Config:
     @classmethod
     def user_db_name(cls, user_id: int) -> str:
         return f"{cls.USER_DB_PREFIX}{user_id}"
+
+    @classmethod
+    def _resolve_path(cls, value: str) -> Path:
+        path = Path(value)
+        return path if path.is_absolute() else cls.BASE_DIR / path
+
+    @classmethod
+    def ssl_cert_path(cls) -> Path:
+        return cls._resolve_path(cls.SSL_CERT_FILE)
+
+    @classmethod
+    def ssl_key_path(cls) -> Path:
+        return cls._resolve_path(cls.SSL_KEY_FILE)

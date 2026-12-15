@@ -103,12 +103,13 @@ async function loadSent() {
     if (query) params.set('q', query); else params.delete('q');
     const data = await apiGet('/api/logs/sent?' + params.toString());
     logState.total = data.total;
-    const columns = ['Время', 'Запись', 'Канал', 'Статус', 'Ошибка', 'Текст'];
+    const columns = ['Время', 'Запись', 'Источник', 'Получатель', 'Статус', 'Ошибка', 'Текст'];
     setHeaders(columns);
     renderRows(columns, data.records, row => [
         esc(fmtDate(row.sent_at)),
         esc(row.message_record_id),
-        esc(row.target_channel),
+        esc(row.source_chat || '—'),
+        esc(row.target_channel || '—'),
         `<span class="badge badge-${row.status === 'success' ? 'sent' : 'error'}">${row.status === 'success' ? 'Успешно' : 'Ошибка'}</span>`,
         esc(row.error_text),
         esc(row.caption),
@@ -122,12 +123,13 @@ async function loadErrors() {
     if (query) params.set('q', query); else params.delete('q');
     const data = await apiGet('/api/logs/errors?' + params.toString());
     logState.total = data.total;
-    const columns = ['Время', 'Запись', 'Канал', 'Тип', 'Ошибка', 'Текст'];
+    const columns = ['Время', 'Запись', 'Источник', 'Получатель', 'Тип', 'Ошибка', 'Текст'];
     setHeaders(columns);
     renderRows(columns, data.records, row => [
         esc(fmtDate(row.notified_at)),
         esc(row.message_record_id),
-        esc(row.target_channel),
+        esc(row.source_chat || '—'),
+        esc(row.target_channel || '—'),
         esc(row.error_type),
         esc(row.error_text),
         esc(row.caption),

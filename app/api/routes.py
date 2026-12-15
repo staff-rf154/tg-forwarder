@@ -37,6 +37,9 @@ log = logging.getLogger("api.routes")
 main_bp = Blueprint("main", __name__)
 
 _ALLOWED_STATUSES = {"loaded", "sent", "error", "edit", "for_sending"}
+# Альбом хранится несколькими записями; для списков и статистики берём
+# только корневую запись альбома (album_position = 0), чтобы не дублировать.
+_ROOT_RECORD_SQL = "(is_album = FALSE OR album_position = 0)"
 
 
 def _payload():
@@ -168,7 +171,8 @@ def statistics():
     grouped = {
         row["status"]: int(row["c"])
         for row in database.fetch_all(
-            "SELECT status, count(*) AS c FROM channel_messages GROUP BY status"
+            "SELECT status, count(*) AS c FROM channel_messages "
+            f"WHERE {_ROOT_RECORD_SQL} GROUP BY status"
         )
     }
     total_media = database.media_count()
@@ -335,7 +339,8 @@ def db_stats():
     grouped = {
         row["status"]: int(row["c"])
         for row in database.fetch_all(
-            "SELECT status, count(*) AS c FROM channel_messages GROUP BY status"
+            "SELECT status, count(*) AS c FROM channel_messages "
+            f"WHERE {_ROOT_RECORD_SQL} GROUP BY status"
         )
     }
     return jsonify(
@@ -349,7 +354,7 @@ def db_stats():
 
 
 def _record_filters():
-    where = []
+    where = [_ROOT_RECORD_SQL]
     params = []
     source = request.args.get("source")
     status = request.args.get("status")
@@ -363,7 +368,7 @@ def _record_filters():
     if media_type:
         where.append("media_type = %s")
         params.append(media_type)
-    clause = (" WHERE " + " AND ".join(where)) if where else ""
+    clause = " WHERE " + " AND ".join(where)
     return clause, params
 
 
@@ -409,9 +414,10 @@ def db_search():
     if not query:
         return jsonify({"records": []})
     rows = database.fetch_all(
-        """
+        f"""
         SELECT * FROM channel_messages
-        WHERE to_tsvector('russian', coalesce(caption, '')) @@ plainto_tsquery('russian', %s)
+        WHERE {_ROOT_RECORD_SQL}
+          AND to_tsvector('russian', coalesce(caption, '')) @@ plainto_tsquery('russian', %s)
         ORDER BY id DESC LIMIT 200
         """,
         (query,),
@@ -505,26 +511,20 @@ def db_update_record():
         f"UPDATE channel_messages SET {', '.join(fields)} WHERE id = %s",
         [*params, record_id],
     )
-    if row["is_album"] and row["album_position"] not in (None, 0):
-        parent = database.fetch_one(
-            "SELECT id FROM channel_messages WHERE source_chat = %s AND message_id = %s",
-            (row["source_chat"], row["parent_message_id"]),
-        )
-        if parent:
-            sync_data = {
-                key: data[key]
-                for key in ("status", "scheduled_date")
-                if key in data
-            }
-            try:
-                sync_fields, sync_params = _record_update_fields(sync_data)
-            except ValueError:
-                sync_fields = []
-            if sync_fields:
-                database.execute(
-                    f"UPDATE channel_messages SET {', '.join(sync_fields)} WHERE id = %s",
-                    [*sync_params, parent["id"]],
-                )
+    if row["is_album"]:
+        shared_data = {
+            key: data[key]
+            for key in ("status", "scheduled_date")
+            if key in data
+        }
+        if shared_data:
+            sync_fields, sync_params = _record_update_fields(shared_data)
+            album_ids = _expand_album_ids([record_id])
+            database.execute(
+                f"UPDATE channel_messages SET {', '.join(sync_fields)} "
+                f"WHERE id = ANY(%s)",
+                [*sync_params, album_ids],
+            )
     _audit(
         "Изменена запись БД",
         {
@@ -539,22 +539,39 @@ def db_update_record():
     return jsonify({"success": True})
 
 
-def _delete_with_album_children(ids: list) -> int:
-    """Удаляет выбранные записи вместе с дочерними сообщениями альбомов."""
-    parents = database.fetch_all(
-        "SELECT source_chat, message_id FROM channel_messages "
-        "WHERE id = ANY(%s) AND is_album = TRUE AND COALESCE(album_position, 0) = 0",
-        (ids,),
+def _expand_album_ids(ids: list) -> list:
+    """Дополняет выбранные записи всеми элементами их альбомов."""
+    expanded = {int(item) for item in ids}
+    rows = database.fetch_all(
+        "SELECT id, source_chat, message_id, parent_message_id, grouped_id, is_album "
+        "FROM channel_messages WHERE id = ANY(%s)",
+        (list(expanded),),
     )
-    delete_ids = {int(item) for item in ids}
-    for parent in parents:
-        children = database.fetch_all(
-            "SELECT id FROM channel_messages WHERE source_chat = %s AND parent_message_id = %s",
-            (parent["source_chat"], parent["message_id"]),
-        )
-        delete_ids.update(int(row["id"]) for row in children)
+    for row in rows:
+        if not row["is_album"]:
+            continue
+        if row.get("grouped_id") is not None:
+            members = database.fetch_all(
+                "SELECT id FROM channel_messages "
+                "WHERE source_chat = %s AND grouped_id = %s",
+                (row["source_chat"], row["grouped_id"]),
+            )
+        else:
+            parent_msg = row["parent_message_id"] or row["message_id"]
+            members = database.fetch_all(
+                "SELECT id FROM channel_messages "
+                "WHERE source_chat = %s AND (message_id = %s OR parent_message_id = %s)",
+                (row["source_chat"], parent_msg, parent_msg),
+            )
+        expanded.update(int(member["id"]) for member in members)
+    return list(expanded)
+
+
+def _delete_with_album_children(ids: list) -> int:
+    """Удаляет выбранные записи вместе со всеми элементами альбомов."""
+    delete_ids = _expand_album_ids(ids)
     database.execute(
-        "DELETE FROM channel_messages WHERE id = ANY(%s)", (list(delete_ids),)
+        "DELETE FROM channel_messages WHERE id = ANY(%s)", (delete_ids,)
     )
     return len(delete_ids)
 
@@ -578,23 +595,6 @@ def db_delete_records():
 _RTRIM_CHARS = " \t\n\r"
 
 
-def _expand_album_parent_ids(ids: list) -> list:
-    """Добавляет родителей выбранных дочерних сообщений альбомов."""
-    expanded = {int(item) for item in ids}
-    rows = database.fetch_all(
-        "SELECT source_chat, parent_message_id FROM channel_messages "
-        "WHERE id = ANY(%s) AND is_album = TRUE "
-        "AND parent_message_id IS NOT NULL",
-        (list(expanded),),
-    )
-    for row in rows:
-        parent = database.fetch_one(
-            "SELECT id FROM channel_messages WHERE source_chat = %s AND message_id = %s",
-            (row["source_chat"], row["parent_message_id"]),
-        )
-        if parent:
-            expanded.add(int(parent["id"]))
-    return list(expanded)
 
 
 @main_bp.route("/api/db/set-status", methods=["POST"])
@@ -610,7 +610,7 @@ def db_set_status():
     ids = data.get("ids") or []
     if ids:
         try:
-            ids = _expand_album_parent_ids([int(item) for item in ids])
+            ids = _expand_album_ids([int(item) for item in ids])
         except (TypeError, ValueError):
             return _error("Некорректные id записей")
         where.append("id = ANY(%s)")
@@ -672,7 +672,7 @@ def db_schedule():
     ids = data.get("ids") or []
     if ids:
         try:
-            ids = _expand_album_parent_ids([int(item) for item in ids])
+            ids = _expand_album_ids([int(item) for item in ids])
         except (TypeError, ValueError):
             return _error("Некорректные id записей")
         where.append("id = ANY(%s)")
@@ -922,11 +922,11 @@ def db_publish_now():
 @main_bp.route("/api/db/clear", methods=["POST"])
 @login_required
 def db_clear():
+    """Очищает загруженные данные текущего пользователя, не трогая настройки."""
     confirm = (_payload().get("confirm") or "").strip().upper()
     if confirm not in ("ОЧИСТИТЬ", "OCHISTIT"):
         return _error("Для подтверждения введите слово ОЧИСТИТЬ")
 
-    channels = database.fetch_all("SELECT id FROM target_channels")
     try:
         database.backup_database("pre_clear")
     except Exception as exc:
@@ -934,32 +934,19 @@ def db_clear():
 
     tables = (
         "channel_messages",
-        "target_channels",
-        "bot_logs",
         "sent_messages",
         "error_notifications",
         "daily_stats",
-        "bot_settings",
+        "bot_logs",
     )
     database.execute(
         f"TRUNCATE TABLE {', '.join(tables)} RESTART IDENTITY CASCADE"
     )
 
-    from init_db import init_settings
-
-    init_settings()
-    for row in channels:
-        scheduler_manager.remove_channel(row["id"])
-
-    if Config.TEMP_DIR.exists():
-        for item in Config.TEMP_DIR.iterdir():
-            if item.is_file():
-                try:
-                    item.unlink()
-                except OSError:
-                    log.warning("Не удалось удалить временный файл %s", item)
-
-    _audit("Выполнена полная очистка БД", {"tables": list(tables)})
+    _audit(
+        "Очищены загруженные данные пользователя",
+        {"tables": list(tables), "db": current_user.db_name},
+    )
     return jsonify({"success": True, "cleared": list(tables)})
 
 

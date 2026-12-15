@@ -437,7 +437,8 @@ def get_db_stats(db_name: str = None) -> dict:
     grouped = {
         row["status"]: int(row["c"])
         for row in fetch_all(
-            "SELECT status, count(*) AS c FROM channel_messages GROUP BY status",
+            "SELECT status, count(*) AS c FROM channel_messages "
+            "WHERE (is_album = FALSE OR album_position = 0) GROUP BY status",
             db_name=db_name,
         )
     }

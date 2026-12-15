@@ -77,11 +77,19 @@ def _album_rows(record) -> list:
     """Возвращает все сообщения альбома, начиная с родительского."""
     if not record["is_album"]:
         return [record]
+    if record.get("grouped_id"):
+        return database.fetch_all(
+            "SELECT * FROM channel_messages "
+            "WHERE source_chat = %s AND grouped_id = %s "
+            "ORDER BY album_position NULLS FIRST, message_id, id",
+            (record["source_chat"], record["grouped_id"]),
+        )
+    parent_msg = record.get("parent_message_id") or record["message_id"]
     return database.fetch_all(
         "SELECT * FROM channel_messages "
-        "WHERE source_chat = %s AND (id = %s OR parent_message_id = %s) "
-        "ORDER BY album_position NULLS FIRST, id",
-        (record["source_chat"], record["id"], record["message_id"]),
+        "WHERE source_chat = %s AND (message_id = %s OR parent_message_id = %s) "
+        "ORDER BY album_position NULLS FIRST, message_id, id",
+        (record["source_chat"], parent_msg, parent_msg),
     )
 
 
@@ -116,56 +124,24 @@ def _pick_record(mode: str):
         "WHERE status = 'for_sending' "
         "AND (is_album = FALSE OR album_position = 0)"
     )
-    due = database.fetch_one(
-        base
-        + " AND scheduled_date IS NOT NULL "
+    due_sql = (
+        " AND scheduled_date IS NOT NULL "
         "AND scheduled_date <= (NOW() AT TIME ZONE %s)::date "
-        "ORDER BY scheduled_date, message_date NULLS LAST, id LIMIT 1",
-        (Config.TIMEZONE,),
+        "ORDER BY scheduled_date, message_date NULLS LAST, message_id, id LIMIT 1"
     )
+
+    if mode == "scheduled":
+        return database.fetch_one(base + due_sql, (Config.TIMEZONE,))
+
+    due = database.fetch_one(base + due_sql, (Config.TIMEZONE,))
     if due:
         return due
 
     if mode == "random":
-        record = database.fetch_one(
-            base + " AND scheduled_date IS NULL ORDER BY random() LIMIT 1"
-        )
-        if record:
-            return record
         return database.fetch_one(base + " ORDER BY random() LIMIT 1")
 
-    sources = [
-        row["source_chat"]
-        for row in database.fetch_all(
-            "SELECT DISTINCT source_chat FROM channel_messages "
-            "WHERE status = 'for_sending' AND scheduled_date IS NULL "
-            "AND (is_album = FALSE OR album_position = 0)"
-        )
-    ]
-    extra = " AND scheduled_date IS NULL"
-    if not sources:
-        sources = [
-            row["source_chat"]
-            for row in database.fetch_all(
-                "SELECT DISTINCT source_chat FROM channel_messages "
-                "WHERE status = 'for_sending' "
-                "AND (is_album = FALSE OR album_position = 0)"
-            )
-        ]
-        extra = ""
-    if not sources:
-        return None
-    try:
-        index = int(database.get_setting("rr_index", "0") or 0)
-    except (TypeError, ValueError):
-        index = 0
-    source = sources[index % len(sources)]
-    database.set_setting("rr_index", (index + 1) % len(sources))
     return database.fetch_one(
-        base
-        + extra
-        + " AND source_chat = %s ORDER BY message_date NULLS LAST, id LIMIT 1",
-        (source,),
+        base + " ORDER BY message_date NULLS LAST, message_id, id LIMIT 1"
     )
 
 
@@ -289,14 +265,26 @@ async def send_to_channel(
             if user_id is not None:
                 database.increment_user_stat(user_id, "total_sent", len(rows))
                 database.increment_user_stat(user_id, "monthly_sent", len(rows))
+            source = record["source_chat"] or "—"
             database.log_event(
                 "INFO",
-                f"Сообщение отправлено в {entity}",
-                {"record_id": record["id"], "album": bool(record["is_album"])},
+                f"Отправлено: {source} → {entity}",
+                {
+                    "record_id": record["id"],
+                    "source_chat": record["source_chat"],
+                    "target_channel": entity,
+                    "album": bool(record["is_album"]),
+                    "count": len(rows),
+                },
             )
             _emit(
                 "message_sent",
-                {"channel": entity, "record_id": record["id"], "count": len(rows)},
+                {
+                    "channel": entity,
+                    "source": record["source_chat"],
+                    "record_id": record["id"],
+                    "count": len(rows),
+                },
             )
             return {"sent": True, "record_id": record["id"], "count": len(rows)}
 
@@ -315,10 +303,18 @@ async def send_to_channel(
                 "until": datetime.now(timezone.utc).timestamp() + seconds,
                 "remaining": seconds,
             }
+            source = record["source_chat"] or "—"
             database.log_event(
                 "WARNING",
-                f"Flood-wait при отправке в {entity}",
-                {"seconds": seconds, "record_id": record["id"]},
+                f"Flood-wait: {source} → {entity}",
+                {
+                    "seconds": seconds,
+                    "record_id": record["id"],
+                    "source_chat": record["source_chat"],
+                    "target_channel": entity,
+                    "album": bool(record["is_album"]),
+                    "count": len(rows),
+                },
             )
             _emit(
                 "flood_wait",
@@ -338,10 +334,18 @@ async def send_to_channel(
             database.touch_daily_stat("errors")
             if user_id is not None:
                 database.increment_user_stat(user_id, "total_errors", len(rows))
+            source = record["source_chat"] or "—"
             database.log_event(
                 "ERROR",
-                f"Ошибка отправки в {entity}",
-                {"error": str(exc), "record_id": record["id"]},
+                f"Ошибка отправки: {source} → {entity}",
+                {
+                    "error": str(exc),
+                    "record_id": record["id"],
+                    "source_chat": record["source_chat"],
+                    "target_channel": entity,
+                    "album": bool(record["is_album"]),
+                    "count": len(rows),
+                },
             )
             await notify_admin(f"Ошибка отправки в {entity}: {exc}")
             return {"sent": False, "reason": "error", "error": str(exc)}
@@ -449,9 +453,27 @@ async def _publish_now(record_ids: list, user_id: int, db_name: str) -> dict:
                     database.increment_user_stat(user_id, "monthly_sent", len(rows))
                 success += 1
                 per_channel.append({"channel": entity, "sent": True})
+                source = record["source_chat"] or "—"
+                database.log_event(
+                    "INFO",
+                    f"Опубликовано: {source} → {entity}",
+                    {
+                        "record_id": record["id"],
+                        "source_chat": record["source_chat"],
+                        "target_channel": entity,
+                        "album": bool(record["is_album"]),
+                        "count": len(rows),
+                        "manual": True,
+                    },
+                )
                 _emit(
                     "message_sent",
-                    {"channel": entity, "record_id": record["id"], "count": len(rows)},
+                    {
+                        "channel": entity,
+                        "source": record["source_chat"],
+                        "record_id": record["id"],
+                        "count": len(rows),
+                    },
                 )
             except FloodWaitError as exc:
                 seconds = int(getattr(exc, "seconds", 0) or 0)
@@ -474,10 +496,19 @@ async def _publish_now(record_ids: list, user_id: int, db_name: str) -> dict:
                         "seconds": seconds,
                     }
                 )
+                source = record["source_chat"] or "—"
                 database.log_event(
                     "WARNING",
-                    f"Flood-wait при ручной публикации в {entity}",
-                    {"seconds": seconds, "record_id": record["id"]},
+                    f"Flood-wait при публикации: {source} → {entity}",
+                    {
+                        "seconds": seconds,
+                        "record_id": record["id"],
+                        "source_chat": record["source_chat"],
+                        "target_channel": entity,
+                        "album": bool(record["is_album"]),
+                        "count": len(rows),
+                        "manual": True,
+                    },
                 )
                 _emit(
                     "flood_wait",
@@ -497,10 +528,19 @@ async def _publish_now(record_ids: list, user_id: int, db_name: str) -> dict:
                         "error": str(exc),
                     }
                 )
+                source = record["source_chat"] or "—"
                 database.log_event(
                     "ERROR",
-                    f"Ошибка ручной публикации в {entity}",
-                    {"error": str(exc), "record_id": record["id"]},
+                    f"Ошибка публикации: {source} → {entity}",
+                    {
+                        "error": str(exc),
+                        "record_id": record["id"],
+                        "source_chat": record["source_chat"],
+                        "target_channel": entity,
+                        "album": bool(record["is_album"]),
+                        "count": len(rows),
+                        "manual": True,
+                    },
                 )
 
         id_list = [row["id"] for row in rows]

@@ -459,3 +459,38 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
     .stat-label { font-size: 12px; }
     .table-mobile td::before { flex-basis: 45%; max-width: 45%; }
 }
+
+.ssl-info {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0 16px;
+}
+
+.ssl-info > div {
+    display: grid;
+    grid-template-columns: minmax(140px, 220px) 1fr;
+    gap: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.ssl-info dt {
+    color: var(--muted);
+}
+
+.ssl-info dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+}
+
+@media (max-width: 640px) {
+    .ssl-info > div {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+}
