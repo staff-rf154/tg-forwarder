@@ -53,6 +53,42 @@
     border-radius: 8px;
     cursor: zoom-in;
 }
+.album-media-head { margin-bottom: 8px; }
+.album-media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px;
+    width: 100%;
+}
+.edit-media-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card-2);
+}
+.edit-media-number {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    font-size: 12px;
+}
+.edit-media-item .edit-media-preview {
+    align-items: center;
+    min-height: 96px;
+    justify-content: center;
+}
+.edit-media-item .edit-media-preview img,
+.edit-media-item .edit-media-preview video {
+    max-height: 140px;
+    max-width: 100%;
+}
+.edit-media-info { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.edit-media-item .btn-row { gap: 6px; }
+.edit-media-item label.btn { margin: 0; }
 
 .pagination {
     display: flex;

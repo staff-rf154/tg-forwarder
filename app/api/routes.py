@@ -22,6 +22,7 @@ from werkzeug.utils import secure_filename
 from .. import database
 from ..bot import loader
 from ..config import Config
+from ..reports import DEFAULT_REPORT_TEMPLATE
 from ..models.user import (
     User,
     count_users,
@@ -99,6 +100,109 @@ def _record(row) -> dict:
         "grouped_id": row.get("grouped_id"),
         "scheduled_date": _iso(row.get("scheduled_date")),
         "created_at": _iso(row["created_at"]),
+    }
+
+
+_MAX_ALBUM_MEDIA = 10
+_ALBUM_MEMBER_COLUMNS = (
+    "id, message_id, message_date, album_position, has_media, media_type, "
+    "media_mime, media_size, (thumbnail_data IS NOT NULL) AS has_thumbnail, "
+    "caption, status, scheduled_date, source_chat, grouped_id, "
+    "parent_message_id, is_album"
+)
+
+
+def _album_members(record, columns: str = None):
+    """Возвращает строки альбома (или саму запись), упорядоченные по позиции."""
+    if not record.get("is_album"):
+        return [record]
+    cols = columns or _ALBUM_MEMBER_COLUMNS
+    if record.get("grouped_id") is not None:
+        return database.fetch_all(
+            f"SELECT {cols} FROM channel_messages "
+            "WHERE source_chat = %s AND grouped_id = %s "
+            "ORDER BY album_position NULLS FIRST, message_id, id",
+            (record["source_chat"], record["grouped_id"]),
+        )
+    parent_msg = record.get("parent_message_id") or record["message_id"]
+    return database.fetch_all(
+        f"SELECT {cols} FROM channel_messages "
+        "WHERE source_chat = %s AND (message_id = %s OR parent_message_id = %s) "
+        "ORDER BY album_position NULLS FIRST, message_id, id",
+        (record["source_chat"], parent_msg, parent_msg),
+    )
+
+
+def _media_item(row) -> dict:
+    has_thumb = row.get("has_thumbnail")
+    if has_thumb is None:
+        has_thumb = bool(row.get("thumbnail_data"))
+    return {
+        "id": row["id"],
+        "album_position": row.get("album_position"),
+        "has_media": bool(row.get("has_media")),
+        "media_type": row.get("media_type"),
+        "media_mime": row.get("media_mime"),
+        "media_size": row.get("media_size"),
+        "has_thumbnail": bool(has_thumb),
+    }
+
+
+def _record_details(row) -> dict:
+    data = _record(row)
+    members = _album_members(row) if row.get("is_album") else [row]
+    items = [_media_item(member) for member in members if member.get("has_media")]
+    data["media_items"] = items[:_MAX_ALBUM_MEDIA]
+    data["album_total"] = len(items)
+    return data
+
+
+def _next_album_message_id(source_chat: str) -> int:
+    row = database.fetch_one(
+        "SELECT LEAST(COALESCE(min(message_id), 0), 0) - 1 AS next_id "
+        "FROM channel_messages WHERE source_chat = %s",
+        (source_chat,),
+    )
+    return int(row["next_id"]) if row else -1
+
+
+def _read_media_upload():
+    """Читает файл/temp_token из запроса и возвращает параметры медиа."""
+    data = None
+    mimetype = "application/octet-stream"
+    media_type = request.form.get("media_type")
+    if "file" in request.files:
+        upload = request.files["file"]
+        if not upload or not upload.filename:
+            raise ValueError("Файл не передан")
+        data = upload.read()
+        mimetype = upload.mimetype or mimetype
+        media_type = _media_type_from(upload, media_type)
+    else:
+        token = request.form.get("temp_token") or _payload().get("temp_token")
+        if not token:
+            raise ValueError("Не передан файл или temp_token")
+        path = Config.TEMP_DIR / secure_filename(token)
+        if not path.exists():
+            raise ValueError("Временный файл не найден")
+        data = path.read_bytes()
+        media_type = media_type or "document"
+
+    if len(data) > Config.MAX_MEDIA_SIZE:
+        raise ValueError("Файл превышает лимит 10 МБ")
+
+    thumb = None
+    thumb_mime = None
+    if media_type == "photo":
+        thumb, thumb_mime = loader._photo_thumbnail(data)
+    elif media_type == "video":
+        thumb, thumb_mime = loader._video_thumbnail()
+    return {
+        "data": data,
+        "mimetype": mimetype,
+        "media_type": media_type,
+        "thumb": thumb,
+        "thumb_mime": thumb_mime,
     }
 
 
@@ -215,6 +319,7 @@ def settings_api():
         return jsonify(
             {
                 "settings": values,
+                "default_report_template": DEFAULT_REPORT_TEMPLATE,
                 "sources": database.get_sources(),
                 "api_id": database.get_system_setting("telegram_api_id", Config.API_ID),
                 "api_hash_set": bool(
@@ -410,7 +515,7 @@ def db_record(record_id: int):
     row = database.fetch_one("SELECT * FROM channel_messages WHERE id = %s", (record_id,))
     if not row:
         return _error("Запись не найдена", 404)
-    return jsonify(_record(row))
+    return jsonify(_record_details(row))
 
 
 @main_bp.route("/api/db/search", methods=["POST"])
@@ -767,18 +872,85 @@ def db_remove_media():
     record_id = _payload().get("id")
     if not record_id:
         return _error("Не указан id записи")
-    updated = database.execute(
-        """
-        UPDATE channel_messages
-        SET has_media = FALSE, media_type = NULL, media_data = NULL,
-            media_size = NULL, media_mime = NULL, thumbnail_data = NULL,
-            thumbnail_mime = NULL
-        WHERE id = %s
-        """,
-        (record_id,),
+    row = database.fetch_one(
+        "SELECT * FROM channel_messages WHERE id = %s", (record_id,)
     )
-    if not updated:
+    if not row:
         return _error("Запись не найдена", 404)
+
+    if row.get("is_album"):
+        root = _album_root(row)
+        members = _album_members(root)
+        if len(members) <= 1:
+            database.execute(
+                """
+                UPDATE channel_messages
+                SET has_media = FALSE, media_type = NULL, media_data = NULL,
+                    media_size = NULL, media_mime = NULL, thumbnail_data = NULL,
+                    thumbnail_mime = NULL, is_album = FALSE,
+                    album_position = NULL, parent_message_id = NULL,
+                    grouped_id = NULL
+                WHERE id = %s
+                """,
+                (root["id"],),
+            )
+        else:
+            if int(row["id"]) != int(root["id"]):
+                database.execute(
+                    "DELETE FROM channel_messages WHERE id = %s", (row["id"],)
+                )
+            else:
+                candidates = [
+                    member for member in members
+                    if int(member["id"]) != int(root["id"])
+                ]
+                next_member = next(
+                    (member for member in candidates if member.get("has_media")),
+                    candidates[0],
+                )
+                next_full = database.fetch_one(
+                    "SELECT has_media, media_type, media_data, media_size, "
+                    "media_mime, thumbnail_data, thumbnail_mime, caption "
+                    "FROM channel_messages WHERE id = %s",
+                    (next_member["id"],),
+                )
+                database.execute(
+                    """
+                    UPDATE channel_messages
+                    SET has_media = %s, media_type = %s, media_data = %s,
+                        media_size = %s, media_mime = %s,
+                        thumbnail_data = %s, thumbnail_mime = %s,
+                        caption = COALESCE(NULLIF(caption, ''), %s)
+                    WHERE id = %s
+                    """,
+                    (
+                        next_full["has_media"],
+                        next_full["media_type"],
+                        database.to_bytea(next_full["media_data"]),
+                        next_full["media_size"],
+                        next_full["media_mime"],
+                        database.to_bytea(next_full["thumbnail_data"]),
+                        next_full["thumbnail_mime"],
+                        next_full["caption"] or "",
+                        root["id"],
+                    ),
+                )
+                database.execute(
+                    "DELETE FROM channel_messages WHERE id = %s",
+                    (next_member["id"],),
+                )
+            _renumber_album(root["id"])
+    else:
+        database.execute(
+            """
+            UPDATE channel_messages
+            SET has_media = FALSE, media_type = NULL, media_data = NULL,
+                media_size = NULL, media_mime = NULL, thumbnail_data = NULL,
+                thumbnail_mime = NULL
+            WHERE id = %s
+            """,
+            (record_id,),
+        )
     _audit("Удалено медиа записи", {"id": record_id})
     return jsonify({"success": True})
 
@@ -990,36 +1162,15 @@ def db_add_media():
     record_id = request.form.get("record_id") or _payload().get("record_id")
     if not record_id:
         return _error("Не указан id записи")
-    data = None
-    mimetype = "application/octet-stream"
-    media_type = request.form.get("media_type")
-    filename = "media"
-
-    if "file" in request.files:
-        upload = request.files["file"]
-        data = upload.read()
-        mimetype = upload.mimetype or mimetype
-        filename = upload.filename or filename
-        media_type = _media_type_from(upload, media_type)
-    else:
-        token = request.form.get("temp_token") or _payload().get("temp_token")
-        if not token:
-            return _error("Не передан файл или temp_token")
-        path = Config.TEMP_DIR / secure_filename(token)
-        if not path.exists():
-            return _error("Временный файл не найден", 404)
-        data = path.read_bytes()
-        media_type = media_type or "document"
-
-    if len(data) > Config.MAX_MEDIA_SIZE:
-        return _error("Файл превышает лимит 10 МБ", 413)
-
-    thumb = None
-    thumb_mime = None
-    if media_type == "photo":
-        thumb, thumb_mime = loader._photo_thumbnail(data)
-    elif media_type == "video":
-        thumb, thumb_mime = loader._video_thumbnail()
+    if not database.fetch_one(
+        "SELECT 1 FROM channel_messages WHERE id = %s", (record_id,)
+    ):
+        return _error("Запись не найдена", 404)
+    try:
+        media = _read_media_upload()
+    except ValueError as exc:
+        message = str(exc)
+        return _error(message, 413 if "10 МБ" in message else 400)
 
     database.execute(
         """
@@ -1029,17 +1180,166 @@ def db_add_media():
         WHERE id = %s
         """,
         (
-            media_type,
-            database.to_bytea(data),
-            len(data),
-            mimetype,
-            database.to_bytea(thumb),
-            thumb_mime,
+            media["media_type"],
+            database.to_bytea(media["data"]),
+            len(media["data"]),
+            media["mimetype"],
+            database.to_bytea(media["thumb"]),
+            media["thumb_mime"],
             record_id,
         ),
     )
-    _audit("Обновлено медиа записи", {"id": record_id, "media_type": media_type})
-    return jsonify({"success": True, "size": len(data)})
+    _audit(
+        "Обновлено медиа записи",
+        {"id": record_id, "media_type": media["media_type"]},
+    )
+    return jsonify({"success": True, "size": len(media["data"])})
+
+
+def _album_root(record):
+    if not record.get("is_album"):
+        return record
+    members = _album_members(record)
+    for member in members:
+        if int(member.get("album_position") or 0) == 0:
+            return member
+    return members[0] if members else record
+
+
+def _renumber_album(root_id: int) -> None:
+    root = database.fetch_one(
+        "SELECT id, message_id, source_chat, is_album, grouped_id "
+        "FROM channel_messages WHERE id = %s",
+        (root_id,),
+    )
+    if not root:
+        return
+    members = _album_members(root, "id, album_position, message_id, parent_message_id")
+    if not members:
+        return
+    for pos, member in enumerate(members):
+        database.execute(
+            "UPDATE channel_messages "
+            "SET album_position = %s, parent_message_id = %s, is_album = TRUE "
+            "WHERE id = %s",
+            (pos, None if pos == 0 else root["message_id"], member["id"]),
+        )
+    if len(members) == 1:
+        database.execute(
+            "UPDATE channel_messages SET is_album = FALSE, album_position = NULL, "
+            "parent_message_id = NULL, grouped_id = NULL WHERE id = %s",
+            (root["id"],),
+        )
+
+
+@main_bp.route("/api/db/add-album-media", methods=["POST"])
+@login_required
+def db_add_album_media():
+    record_id = request.form.get("record_id") or _payload().get("record_id")
+    if not record_id:
+        return _error("Не указан id записи")
+    row = database.fetch_one(
+        "SELECT * FROM channel_messages WHERE id = %s", (record_id,)
+    )
+    if not row:
+        return _error("Запись не найдена", 404)
+    try:
+        media = _read_media_upload()
+    except ValueError as exc:
+        message = str(exc)
+        return _error(message, 413 if "10 МБ" in message else 400)
+
+    root = _album_root(row)
+    members = _album_members(root)
+    media_count = sum(1 for member in members if member.get("has_media"))
+    if media_count >= _MAX_ALBUM_MEDIA:
+        return _error(
+            f"В одной записи можно хранить не более {_MAX_ALBUM_MEDIA} медиафайлов",
+            400,
+        )
+
+    if not root.get("is_album") and not root.get("has_media"):
+        database.execute(
+            """
+            UPDATE channel_messages
+            SET has_media = TRUE, media_type = %s, media_data = %s,
+                media_size = %s, media_mime = %s, thumbnail_data = %s,
+                thumbnail_mime = %s
+            WHERE id = %s
+            """,
+            (
+                media["media_type"],
+                database.to_bytea(media["data"]),
+                len(media["data"]),
+                media["mimetype"],
+                database.to_bytea(media["thumb"]),
+                media["thumb_mime"],
+                root["id"],
+            ),
+        )
+        _audit(
+            "Добавлено медиа записи",
+            {"id": root["id"], "media_type": media["media_type"]},
+        )
+        return jsonify({"success": True, "id": root["id"], "size": len(media["data"])})
+
+    if not root.get("is_album"):
+        database.execute(
+            "UPDATE channel_messages SET is_album = TRUE, album_position = 0, "
+            "parent_message_id = NULL WHERE id = %s",
+            (root["id"],),
+        )
+    else:
+        database.execute(
+            "UPDATE channel_messages SET album_position = 0, parent_message_id = NULL "
+            "WHERE id = %s",
+            (root["id"],),
+        )
+
+    next_pos = max(
+        (int(member.get("album_position") or 0) for member in members),
+        default=0,
+    ) + 1
+    new_message_id = _next_album_message_id(root["source_chat"])
+    item_id = database.insert_returning_id(
+        """
+        INSERT INTO channel_messages
+            (message_id, source_chat, message_date, caption, has_media,
+             media_type, media_data, media_size, media_mime, thumbnail_data,
+             thumbnail_mime, status, is_album, parent_message_id,
+             album_position, grouped_id, scheduled_date)
+        VALUES
+            (%s, %s, %s, %s, TRUE, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            new_message_id,
+            root["source_chat"],
+            root.get("message_date"),
+            "",
+            media["media_type"],
+            database.to_bytea(media["data"]),
+            len(media["data"]),
+            media["mimetype"],
+            database.to_bytea(media["thumb"]),
+            media["thumb_mime"],
+            root.get("status") or "loaded",
+            root["message_id"],
+            next_pos,
+            root.get("grouped_id"),
+            root.get("scheduled_date"),
+        ),
+    )
+    _audit(
+        "Добавлен файл альбома",
+        {
+            "root_id": root["id"],
+            "id": item_id,
+            "media_type": media["media_type"],
+            "size": len(media["data"]),
+        },
+    )
+    return jsonify({"success": True, "id": item_id, "size": len(media["data"])})
 
 
 # ---------------------------------------------------------------------------

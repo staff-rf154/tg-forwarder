@@ -286,6 +286,31 @@ def migrate_user_db(db_name: str) -> None:
         "ON channel_messages(source_chat, grouped_id)",
         "CREATE INDEX IF NOT EXISTS idx_ready_schedule "
         "ON channel_messages(status, scheduled_date, id)",
+        "CREATE INDEX IF NOT EXISTS idx_album_order "
+        "ON channel_messages(source_chat, grouped_id, album_position)",
+        """
+        WITH ranked AS (
+            SELECT id,
+                   source_chat,
+                   grouped_id,
+                   row_number() OVER (
+                       PARTITION BY source_chat, grouped_id ORDER BY message_id, id
+                   ) - 1 AS pos,
+                   first_value(message_id) OVER (
+                       PARTITION BY source_chat, grouped_id ORDER BY message_id, id
+                   ) AS parent_msg
+            FROM channel_messages
+            WHERE is_album = TRUE AND grouped_id IS NOT NULL
+        )
+        UPDATE channel_messages cm
+        SET album_position = ranked.pos,
+            parent_message_id = CASE
+                WHEN ranked.pos = 0 THEN NULL ELSE ranked.parent_msg
+            END,
+            is_album = TRUE
+        FROM ranked
+        WHERE cm.id = ranked.id
+        """,
         """
         WITH album_groups AS (
             SELECT id,

@@ -3,6 +3,9 @@ const perPage = 20;
 let selected = new Set();
 let editingId = null;
 let lastRecords = [];
+let currentEditRecord = null;
+let editMediaItems = [];
+const MAX_ALBUM_MEDIA = 10;
 const gallery = { id: null, prev: null, next: null, position: 0, total: 0 };
 
 const fmtBytes = (n) => {
@@ -156,28 +159,67 @@ async function fetchRecord(id) {
     return apiGet('/api/db/record/' + id);
 }
 
+function mediaPreviewHtml(item) {
+    if (item.media_type === 'photo') {
+        return `<img src="/media/${item.id}" alt="Фото">`;
+    }
+    if (item.media_type === 'video') {
+        return `<video controls src="/media/${item.id}"></video>`;
+    }
+    return `<img class="big-icon" src="${iconFor(item)}" alt="Файл">
+        <p>${escapeHtml(item.media_mime || 'файл')} — ${fmtBytes(item.media_size)}</p>
+        <a class="btn" href="/media/${item.id}" target="_blank">Скачать</a>`;
+}
+
 function renderEditMedia(record) {
     const box = document.getElementById('edit-current-media');
     const removeBtn = document.getElementById('btn-remove-media');
-    if (!record || !record.has_media) {
+    const items = (record && record.media_items) ? record.media_items : [];
+    editMediaItems = items;
+    box.classList.remove('album-media-grid');
+    if (!items.length) {
         box.classList.add('muted');
         box.innerHTML = 'Медиа нет';
         removeBtn.classList.add('hidden');
         return;
     }
     box.classList.remove('muted');
-    removeBtn.classList.remove('hidden');
-    if (record.media_type === 'photo') {
-        box.innerHTML = `<img src="/media/${record.id}" alt="Фото">`;
-        const img = box.querySelector('img');
-        if (img) img.onclick = () => openMedia(record.id);
-    } else if (record.media_type === 'video') {
-        box.innerHTML = `<video controls src="/media/${record.id}"></video>`;
-    } else {
-        box.innerHTML = `<img class="big-icon" src="${iconFor(record)}" alt="Файл">
-            <p>${record.media_mime || 'файл'} — ${fmtBytes(record.media_size)}</p>
-            <a class="btn" href="/media/${record.id}" target="_blank">Скачать</a>`;
+    const isAlbum = !!(record && record.is_album) || items.length > 1;
+    if (!isAlbum) {
+        const item = items[0];
+        removeBtn.classList.remove('hidden');
+        box.innerHTML = mediaPreviewHtml(item);
+        const zoom = box.querySelector('img:not(.big-icon), video');
+        if (zoom) zoom.onclick = () => openMedia(item.id);
+        return;
     }
+    removeBtn.classList.add('hidden');
+    box.innerHTML = `
+        <div class="album-media-head muted">Медиафайлов: ${items.length} из ${MAX_ALBUM_MEDIA}</div>
+        <div class="album-media-grid">
+            ${items.map((item, index) => `
+                <div class="edit-media-item" data-item-id="${item.id}">
+                    <div class="edit-media-number muted">${index + 1}</div>
+                    <div class="edit-media-preview">${mediaPreviewHtml(item)}</div>
+                    <div class="edit-media-info">${escapeHtml(mediaTypeLabel(item.media_type))} · ${fmtBytes(item.media_size)}</div>
+                    <div class="btn-row">
+                        <label class="btn btn-small">Заменить
+                            <input type="file" class="edit-media-replace" data-item-id="${item.id}" hidden>
+                        </label>
+                        <button class="btn btn-small btn-danger" data-remove-item="${item.id}">Удалить</button>
+                    </div>
+                </div>
+            `).join('')}
+        </div>`;
+    box.querySelectorAll('[data-remove-item]').forEach(btn => {
+        btn.onclick = () => removeMediaItem(Number(btn.dataset.removeItem));
+    });
+    box.querySelectorAll('.edit-media-preview img, .edit-media-preview video').forEach(el => {
+        el.onclick = () => {
+            const itemId = Number(el.closest('.edit-media-item').dataset.itemId);
+            openMedia(itemId);
+        };
+    });
 }
 
 async function openEdit(id) {
@@ -186,6 +228,14 @@ async function openEdit(id) {
     if (id) {
         try { record = await fetchRecord(id); } catch (e) { /* оставляем из списка */ }
     }
+    if (record && !record.media_items && record.has_media) {
+        record.media_items = [{
+            id: record.id, media_type: record.media_type,
+            media_mime: record.media_mime, media_size: record.media_size,
+            has_media: true,
+        }];
+    }
+    currentEditRecord = record || null;
     const albumMark = record && record.is_album ? ' (альбом)' : '';
     document.getElementById('edit-title').textContent =
         id ? `Запись #${id}${albumMark}` : 'Новая запись';
@@ -202,6 +252,24 @@ async function openEdit(id) {
 function closeEdit() {
     document.getElementById('edit-modal').classList.add('hidden');
     editingId = null;
+    currentEditRecord = null;
+    editMediaItems = [];
+}
+
+async function removeMediaItem(itemId) {
+    if (!confirm('Удалить медиафайл?')) return;
+    await apiPost('/api/db/remove-media', { id: itemId });
+    if (!editingId) return;
+    try {
+        const record = await fetchRecord(editingId);
+        currentEditRecord = record;
+        renderEditMedia(record);
+    } catch (e) {
+        closeEdit();
+    }
+    notify('Медиа удалено');
+    loadRecords();
+    loadStats();
 }
 
 async function saveRecord() {
@@ -211,8 +279,25 @@ async function saveRecord() {
     const mediaType = document.getElementById('edit-media-type').value || null;
     const scheduledDate = document.getElementById('edit-scheduled-date').value || null;
     const fileInput = document.getElementById('edit-media');
+    const newFiles = Array.from(fileInput.files || []);
+    const replaceInputs = Array.from(document.querySelectorAll('.edit-media-replace'))
+        .filter(input => input.files && input.files.length);
+    const existingItems = editMediaItems || [];
+    const isAlbum = !!(currentEditRecord && currentEditRecord.is_album);
 
     if (!editingId && !source) { notify('Укажите источник', 'error'); return; }
+
+    if (newFiles.length) {
+        let totalAfter;
+        if (!editingId) totalAfter = newFiles.length;
+        else if (isAlbum) totalAfter = existingItems.length + newFiles.length;
+        else if (existingItems.length) totalAfter = newFiles.length > 1 ? newFiles.length : existingItems.length;
+        else totalAfter = newFiles.length;
+        if (totalAfter > MAX_ALBUM_MEDIA) {
+            notify(`В одной записи можно хранить не более ${MAX_ALBUM_MEDIA} медиафайлов`, 'error');
+            return;
+        }
+    }
 
     let recordId = editingId;
     if (editingId) {
@@ -228,12 +313,32 @@ async function saveRecord() {
         recordId = created.id;
     }
 
-    if (fileInput.files.length && recordId) {
+    for (const input of replaceInputs) {
+        const form = new FormData();
+        form.append('record_id', input.dataset.itemId);
+        form.append('file', input.files[0]);
+        await apiPost('/api/db/add-media', form);
+    }
+
+    let hasMediaAfter = existingItems.length > 0;
+    const replaceRootFirst = !!editingId && !isAlbum && existingItems.length > 0 && newFiles.length > 0;
+    for (let index = 0; index < newFiles.length; index++) {
         const form = new FormData();
         form.append('record_id', recordId);
-        if (mediaType) form.append('media_type', mediaType);
-        form.append('file', fileInput.files[0]);
-        await apiPost('/api/db/add-media', form);
+        form.append('file', newFiles[index]);
+        if (replaceRootFirst && index === 0) {
+            if (mediaType) form.append('media_type', mediaType);
+            await apiPost('/api/db/add-media', form);
+            hasMediaAfter = true;
+            continue;
+        }
+        if (!hasMediaAfter) {
+            if (mediaType) form.append('media_type', mediaType);
+            await apiPost('/api/db/add-media', form);
+            hasMediaAfter = true;
+        } else {
+            await apiPost('/api/db/add-album-media', form);
+        }
     }
 
     closeEdit();
@@ -410,13 +515,7 @@ document.getElementById('cancel-edit').onclick = closeEdit;
 document.getElementById('save-record').onclick = saveRecord;
 document.getElementById('btn-remove-media').onclick = async () => {
     if (!editingId) return;
-    if (!confirm('Удалить медиа у этой записи?')) return;
-    await apiPost('/api/db/remove-media', { id: editingId });
-    const record = await fetchRecord(editingId);
-    renderEditMedia(record);
-    notify('Медиа удалено');
-    loadRecords();
-    loadStats();
+    await removeMediaItem(editingId);
 };
 
 document.getElementById('close-media').onclick = () =>

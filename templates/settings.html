@@ -110,11 +110,13 @@
         или @username». Если контакт в профиле не указан, используется
         ADMIN_CHAT_ID из .env. Время указывается в часовом поясе приложения.</p>
     <label>Текст отчёта (шаблон)
-        <textarea id="report-template" rows="12"
-                  placeholder="Оставьте пустым для стандартного формата"></textarea>
+        <textarea id="report-template" rows="14"
+                  spellcheck="false"></textarea>
     </label>
-    <p class="muted">Можно использовать переменные; неизвестные переменные
-        остаются без изменений. Пустое поле — стандартный формат отчёта.</p>
+    <p class="muted">В поле показан стандартный шаблон — отредактируйте его
+        при необходимости. Если очистить поле, будет использован стандартный
+        формат. Можно использовать переменные; неизвестные переменные
+        остаются без изменений.</p>
     <ul class="muted report-variables">
         {% raw %}
         <li><code>{{sent_today}}</code> — отправлено сегодня</li>
@@ -291,8 +293,9 @@
         document.getElementById('report-time').value = data.settings.report_time || '23:59';
         document.getElementById('report-enabled').checked =
             data.settings.report_enabled !== 'false';
+        const reportTemplate = data.settings.report_template || '';
         document.getElementById('report-template').value =
-            data.settings.report_template || '';
+            reportTemplate.trim() ? reportTemplate : (data.default_report_template || '');
         renderSources();
         renderChannels();
     }
