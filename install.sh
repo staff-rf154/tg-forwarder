@@ -379,8 +379,11 @@ SSL_SELF_SIGNED=0
 configure_https
 chmod 600 "$ENV_FILE"
 
-info "Сборка и запуск контейнеров"
-docker compose up -d --build
+info "Сборка образов"
+docker compose build
+
+info "Запуск PostgreSQL"
+docker compose up -d db
 
 info "Ожидание готовности PostgreSQL"
 DB_CONTAINER=$(docker compose ps -q db)
@@ -398,21 +401,37 @@ if [[ "${status:-}" != "healthy" ]]; then
     exit 1
 fi
 
-if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-    read -r -p "Выполнить миграцию существующей forwarding_db в мультирежим (если есть)? [y/N]: " MIGRATE_ANSWER
+info "Инициализация БД"
+docker compose run --rm --no-deps app python init_db.py
+
+info "Запуск приложения"
+docker compose up -d
+
+info "Ожидание готовности приложения"
+app_ready=0
+for _ in $(seq 1 30); do
+    if python3 - "$HTTPS_PORT" <<'PY' >/dev/null 2>&1
+import ssl
+import sys
+import urllib.request
+
+context = ssl._create_unverified_context()
+with urllib.request.urlopen(
+    f"https://127.0.0.1:{sys.argv[1]}/login", context=context, timeout=3
+) as response:
+    sys.exit(0 if response.status == 200 else 1)
+PY
+    then
+        app_ready=1
+        break
+    fi
+    sleep 1
+done
+if [[ "$app_ready" -eq 1 ]]; then
+    ok "Приложение готово"
 else
-    MIGRATE_ANSWER="n"
+    warn "Приложение ещё запускается, проверьте: docker compose logs app"
 fi
-case "$MIGRATE_ANSWER" in
-    y|Y|yes|YES)
-        info "Запуск миграции в мультипользовательский режим"
-        docker compose exec -T app python scripts/migrate_to_multiuser.py
-        ;;
-    *)
-        info "Инициализация БД"
-        docker compose exec -T app python init_db.py
-        ;;
-esac
 
 echo
 ok "Установка завершена"
@@ -423,7 +442,7 @@ if [[ -n "${MAIN_ADMIN_PASSWORD:-}" ]]; then
 fi
 if [[ "$SSL_SELF_SIGNED" -eq 1 ]]; then
     warn "Используется самоподписанный сертификат: браузер покажет предупреждение."
-    warn "Заменить сертификат можно в разделе «Системные настройки» под главным админом."
+    warn "Заменить сертификат можно в разделе «Настройки → HTTPS и сертификат» под главным админом."
 fi
 echo
 echo "Команды:"

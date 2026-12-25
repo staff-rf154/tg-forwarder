@@ -37,7 +37,7 @@ class TestProjectStructure(unittest.TestCase):
         source = (ROOT / "init_db.py").read_text(encoding="utf-8")
         for table in (
             "channel_messages", "target_channels", "bot_settings", "bot_logs",
-            "sent_messages", "telegram_sessions", "web_users",
+            "sent_messages", "telegram_sessions",
             "error_notifications", "daily_stats",
         ):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {table}", source)

@@ -14,7 +14,7 @@ log = logging.getLogger("init_db")
 
 
 # ---------------------------------------------------------------------------
-# Схема персональной БД пользователя (без web_users)
+# Схема персональной БД пользователя
 # ---------------------------------------------------------------------------
 
 USER_SCHEMA = """
@@ -48,6 +48,8 @@ CREATE INDEX IF NOT EXISTS idx_caption_search
     ON channel_messages USING gin (to_tsvector('russian', coalesce(caption, '')));
 CREATE INDEX IF NOT EXISTS idx_grouped
     ON channel_messages(source_chat, grouped_id);
+CREATE INDEX IF NOT EXISTS idx_album_order
+    ON channel_messages(source_chat, grouped_id, album_position);
 CREATE INDEX IF NOT EXISTS idx_ready_schedule
     ON channel_messages(status, scheduled_date, id);
 
@@ -199,19 +201,6 @@ CREATE INDEX IF NOT EXISTS idx_password_resets_user
     ON password_resets(user_id, created_at DESC);
 """
 
-# Старая схема (совместимость со старыми БД, созданными до мультирежима)
-LEGACY_SCHEMA = USER_SCHEMA + """
-CREATE TABLE IF NOT EXISTS web_users (
-    id                  BIGSERIAL PRIMARY KEY,
-    username            TEXT UNIQUE NOT NULL,
-    password_hash       TEXT NOT NULL,
-    role                TEXT DEFAULT 'admin',
-    telegram_contact    TEXT,
-    created_at          TIMESTAMPTZ DEFAULT NOW()
-);
-"""
-
-
 # ---------------------------------------------------------------------------
 # Настройки по умолчанию
 # ---------------------------------------------------------------------------
@@ -279,7 +268,6 @@ def create_schema() -> None:
 def migrate_user_db(db_name: str) -> None:
     """Безопасные миграции данных в персональной БД."""
     statements = [
-        "UPDATE channel_messages SET status = 'edit' WHERE status = 'nosend'",
         "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS grouped_id BIGINT",
         "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS scheduled_date DATE",
         "CREATE INDEX IF NOT EXISTS idx_grouped "

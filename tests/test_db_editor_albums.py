@@ -87,6 +87,8 @@ class TestAlbumMigration(unittest.TestCase):
     def test_migration_preserves_and_normalizes_albums(self):
         source = (ROOT / "init_db.py").read_text(encoding="utf-8")
         self.assertIn("idx_album_order", source)
+        user_schema = source.split("USER_SCHEMA = ", 1)[1].split('"""', 2)[1]
+        self.assertIn("idx_album_order", user_schema)
         self.assertIn("PARTITION BY source_chat, grouped_id", source)
         self.assertIn("WHERE is_album = TRUE AND grouped_id IS NOT NULL", source)
         self.assertIn("album_position = ranked.pos", source)
