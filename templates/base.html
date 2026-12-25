@@ -15,14 +15,11 @@
     <nav class="nav" id="main-nav">
         <a href="{{ url_for('main.index') }}">Главная</a>
         <a href="{{ url_for('main.settings_page') }}">Настройки</a>
-        <a href="{{ url_for('main.auth_page') }}">Авторизация</a>
         <a href="{{ url_for('main.db_editor_page') }}">Редактор БД</a>
         <a href="{{ url_for('main.logs_page') }}">Логи</a>
         <a href="{{ url_for('main.users_page') }}">Профиль</a>
         {% if current_user.is_authenticated and current_user.role == 'main_admin' %}
         <a href="{{ url_for('admin_pages.users_page') }}">Администрирование</a>
-        <a href="{{ url_for('admin_pages.settings_page') }}">Системные настройки</a>
-        <a href="{{ url_for('admin_pages.audit_page') }}">Журнал действий</a>
         {% endif %}
         <a href="{{ url_for('auth_web.logout') }}">Выход</a>
     </nav>

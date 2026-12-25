@@ -75,7 +75,67 @@ async function loadLogs() {
     renderPagination();
 }
 
+function hasAdminAudit() {
+    return !!document.getElementById('audit-filters');
+}
+
+function auditFilterParams() {
+    const params = new URLSearchParams();
+    params.set('page', logState.page);
+    params.set('per_page', logState.per_page);
+    const values = {
+        action: document.getElementById('f-action')?.value || '',
+        admin_id: document.getElementById('f-admin')?.value.trim() || '',
+        target_user_id: document.getElementById('f-target')?.value.trim() || '',
+        date_from: document.getElementById('f-from')?.value || '',
+        date_to: document.getElementById('f-to')?.value || '',
+    };
+    Object.entries(values).forEach(([key, value]) => {
+        if (value) params.set(key, value);
+    });
+    return params;
+}
+
+function updateAuditExport() {
+    const csv = document.getElementById('btn-csv');
+    const json = document.getElementById('btn-json');
+    if (!csv || !json) return;
+    const params = auditFilterParams();
+    params.delete('page');
+    params.delete('per_page');
+    params.set('format', 'csv');
+    csv.href = `/api/admin/audit/export?${params.toString()}`;
+    params.set('format', 'json');
+    json.href = `/api/admin/audit/export?${params.toString()}`;
+}
+
+async function loadAdminAudit() {
+    const data = await apiGet('/api/admin/audit?' + auditFilterParams().toString());
+    logState.total = data.total || 0;
+    const columns = ['ID', 'Время', 'Администратор', 'Действие', 'Пользователь', 'Детали'];
+    setHeaders(columns);
+    renderRows(columns, data.records || [], row => {
+        const admin = row.admin_username
+            ? row.admin_username
+            : (row.admin_id ? `ID ${row.admin_id}` : '—');
+        const target = row.target_username
+            ? row.target_username
+            : (row.target_user_id ? `ID ${row.target_user_id}` : '—');
+        return [
+            esc(row.id),
+            esc(fmtDate(row.created_at)),
+            esc(admin),
+            esc(typeof actionLabel === 'function' ? actionLabel(row.action) : (row.action || '—')),
+            esc(target),
+            renderDetails(row.details),
+        ];
+    });
+    renderPagination();
+    updateAuditExport();
+}
+
 async function loadAudit() {
+    if (hasAdminAudit()) return await loadAdminAudit();
     const params = filterParams();
     params.set('audit', '1');
     const data = await apiGet('/api/logs?' + params.toString());
@@ -154,6 +214,13 @@ function setTab(tab) {
     document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.classList.toggle('tab-active', btn.dataset.tab === tab);
     });
+    const auditFilters = document.getElementById('audit-filters');
+    const logFilters = document.getElementById('log-filters');
+    if (auditFilters) {
+        const showAudit = tab === 'audit';
+        auditFilters.classList.toggle('hidden', !showAudit);
+        if (logFilters) logFilters.classList.toggle('hidden', showAudit);
+    }
     loadTab();
 }
 
@@ -165,11 +232,25 @@ document.getElementById('btn-log-apply').onclick = () => {
     logState.page = 1;
     loadTab();
 };
+const auditApply = document.getElementById('btn-filter');
+if (auditApply) {
+    auditApply.onclick = () => {
+        logState.page = 1;
+        loadTab();
+    };
+}
 document.getElementById('btn-log-reset').onclick = () => {
-    document.getElementById('log-level').value = '';
-    document.getElementById('log-query').value = '';
-    document.getElementById('log-date-from').value = '';
-    document.getElementById('log-date-to').value = '';
+    if (hasAdminAudit() && logState.tab === 'audit') {
+        ['f-action', 'f-admin', 'f-target', 'f-from', 'f-to'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+    } else {
+        document.getElementById('log-level').value = '';
+        document.getElementById('log-query').value = '';
+        document.getElementById('log-date-from').value = '';
+        document.getElementById('log-date-to').value = '';
+    }
     logState.page = 1;
     loadTab();
 };
@@ -184,4 +265,9 @@ document.getElementById('log-query').onkeydown = (e) => {
     if (e.key === 'Enter') { logState.page = 1; loadTab(); }
 };
 
-loadTab();
+const initialTab = new URLSearchParams(window.location.search).get('tab');
+if (initialTab && document.querySelector(`.tab-btn[data-tab="${initialTab}"]`)) {
+    setTab(initialTab);
+} else {
+    loadTab();
+}

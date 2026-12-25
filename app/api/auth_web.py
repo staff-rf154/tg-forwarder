@@ -4,11 +4,16 @@ import logging
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 
-from .. import audit, database
+from .. import audit, database, password_reset
 from ..models.user import User
 
 auth_web_bp = Blueprint("auth_web", __name__)
 log = logging.getLogger("auth_web")
+
+RESET_REQUEST_MESSAGE = (
+    "Если логин верный и к аккаунту привязан Telegram, код отправлен. "
+    "Если код не приходит или Telegram не привязан — обратитесь к администратору."
+)
 
 
 @auth_web_bp.route("/login", methods=["GET", "POST"])
@@ -55,6 +60,92 @@ def login():
         flash("Неверный логин или пароль", "error")
 
     return render_template("login.html")
+
+
+@auth_web_bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if current_user.is_authenticated:
+        return redirect(url_for("main.index"))
+    username = (
+        request.form.get("username") or request.args.get("username") or ""
+    ).strip()
+    if request.method == "POST":
+        if not username:
+            flash("Укажите логин", "error")
+            return render_template(
+                "password_reset.html", step="request", username=username
+            )
+        user = User.find_by_username(username)
+        if user and user.is_active and password_reset.can_request_code(user.id):
+            code = password_reset.create_code(user.id)
+            if not password_reset.send_code_telegram(user, code):
+                password_reset.invalidate_codes(user.id)
+                log.warning(
+                    "Код восстановления не отправлен пользователю %s", user.id
+                )
+        flash(RESET_REQUEST_MESSAGE, "info")
+        return redirect(
+            url_for("auth_web.reset_password", username=username)
+        )
+    return render_template(
+        "password_reset.html", step="request", username=username
+    )
+
+
+@auth_web_bp.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    if current_user.is_authenticated:
+        return redirect(url_for("main.index"))
+    username = (
+        request.form.get("username") or request.args.get("username") or ""
+    ).strip()
+    if request.method == "POST":
+        code = (request.form.get("code") or "").strip()
+        password = request.form.get("password") or ""
+        confirm = request.form.get("password_confirm") or ""
+        if not username or not code:
+            flash("Укажите логин и код из Telegram", "error")
+            return render_template(
+                "password_reset.html", step="reset", username=username
+            )
+        if not password:
+            flash("Укажите новый пароль", "error")
+            return render_template(
+                "password_reset.html", step="reset", username=username
+            )
+        if password != confirm:
+            flash("Пароли не совпадают", "error")
+            return render_template(
+                "password_reset.html", step="reset", username=username
+            )
+        user = User.find_by_username(username) if username else None
+        if (
+            not user
+            or not user.is_active
+            or not password_reset.reset_password(user, code, password)
+        ):
+            flash("Неверный или истёкший код", "error")
+            return render_template(
+                "password_reset.html", step="reset", username=username
+            )
+        try:
+            audit.log_admin_action(
+                None,
+                "password_reset",
+                target_user_id=user.id,
+                details={"username": username, "ip": request.remote_addr},
+            )
+            database.log_event(
+                "INFO",
+                f"Восстановлен пароль пользователя {username}",
+                {"user": username, "audit": True, "ip": request.remote_addr},
+                db_name=user.db_name,
+            )
+        except Exception:
+            log.exception("Не удалось записать восстановление пароля в журнал")
+        flash("Пароль изменён. Войдите с новым паролем.", "success")
+        return redirect(url_for("auth_web.login"))
+    return render_template("password_reset.html", step="reset", username=username)
 
 
 @auth_web_bp.route("/logout")

@@ -27,7 +27,7 @@ class TestResponsiveLayout(unittest.TestCase):
 
     def test_tables_wrapped_for_scroll(self):
         for name in (
-            "admin/audit.html", "admin/users.html", "admin/user_db.html",
+            "admin/users.html", "admin/user_db.html",
             "admin/user_detail.html", "logs.html", "settings.html",
             "users.html", "db_editor.html",
         ):
@@ -47,12 +47,15 @@ class TestRussianLabels(unittest.TestCase):
             self.assertIn(marker, source)
 
     def test_audit_page_is_russian_and_formats_details(self):
-        source = (ROOT / "templates/admin/audit.html").read_text(encoding="utf-8")
-        self.assertIn("Все действия", source)
-        self.assertIn("Журнал действий", source)
-        self.assertIn("renderDetails", source)
-        self.assertIn("formatDateTime", source)
-        self.assertNotIn("JSON.stringify(r.details", source)
+        template = (ROOT / "templates/logs.html").read_text(encoding="utf-8")
+        script = (ROOT / "static/js/logs.js").read_text(encoding="utf-8")
+        app_js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
+        self.assertIn("Все действия", template)
+        self.assertIn("Журнал действий", template)
+        self.assertIn("renderDetails", script)
+        self.assertIn("formatDateTime", app_js)
+        self.assertIn("/api/admin/audit", script)
+        self.assertNotIn("JSON.stringify(r.details", script)
 
     def test_admin_users_uses_modal_not_prompts(self):
         source = (ROOT / "templates/admin/users.html").read_text(encoding="utf-8")

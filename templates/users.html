@@ -25,15 +25,6 @@
         </table>
     </div>
 </section>
-
-<section class="card">
-    <h2>Добавить пользователя</h2>
-    <div class="form-grid">
-        <label>Логин<input type="text" id="new-username"></label>
-        <label>Пароль<input type="password" id="new-password"></label>
-    </div>
-    <button class="btn btn-primary" id="create-user">Создать</button>
-</section>
 {% endif %}
 {% endblock %}
 {% block scripts %}
@@ -85,18 +76,6 @@
             };
         });
     }
-
-    const createBtn = document.getElementById('create-user');
-    if (createBtn) createBtn.onclick = async () => {
-        const username = document.getElementById('new-username').value.trim();
-        const password = document.getElementById('new-password').value;
-        if (!username || !password) return notify('Введите логин и пароль', 'error');
-        await apiPost('/api/users', { username, password });
-        document.getElementById('new-username').value = '';
-        document.getElementById('new-password').value = '';
-        notify('Пользователь создан');
-        loadUsers();
-    };
 
     loadProfile();
     loadUsers();

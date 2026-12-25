@@ -3,6 +3,49 @@
 {% block content %}
 <h1>Настройки</h1>
 
+<section class="card" id="auth">
+    <h2>Авторизация Telegram — текущая сессия</h2>
+    <p>Статус: <strong id="auth-status">—</strong></p>
+    <p>Телефон: <strong id="auth-phone">—</strong></p>
+    <p>Аккаунт: <strong id="auth-user">—</strong></p>
+    <p>Дата создания сессии: <strong>—</strong></p>
+</section>
+
+<section class="card" id="wizard">
+    <h2>Пошаговая авторизация</h2>
+
+    <div class="step" id="step-phone">
+        <label>Номер телефона (в формате +7...)
+            <input type="text" id="phone" placeholder="+79990000000">
+        </label>
+        <button class="btn btn-primary" id="btn-send-code">Отправить код</button>
+    </div>
+
+    <div class="step hidden" id="step-code">
+        <label>Код подтверждения
+            <input type="text" id="code" placeholder="12345">
+        </label>
+        <button class="btn btn-primary" id="btn-verify-code">Подтвердить код</button>
+    </div>
+
+    <div class="step hidden" id="step-2fa">
+        <label>Пароль 2FA
+            <input type="password" id="password-2fa">
+        </label>
+        <button class="btn btn-primary" id="btn-verify-2fa">Подтвердить 2FA</button>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Управление сессией</h2>
+    <div class="btn-row">
+        <button class="btn btn-danger" id="btn-logout">Выход</button>
+        <button class="btn btn-danger" id="btn-clear">Очистить данные авторизации</button>
+    </div>
+    <p class="muted">«Выход» завершает сессию в Telegram и удаляет её из БД.
+        «Очистить» удаляет все сохранённые сессии (используется при смене аккаунта).</p>
+</section>
+
 <section class="card">
     <h2>Telegram API</h2>
     <div class="form-grid">
@@ -56,9 +99,6 @@
 <section class="card">
     <h2>Ежедневный отчёт</h2>
     <div class="form-grid">
-        <label>Резервный получатель (ID или @username)
-            <input type="text" id="report-admin-chat" placeholder="например 123456789">
-        </label>
         <label>Время отправки
             <input type="text" id="report-time" placeholder="23:59">
         </label>
@@ -66,10 +106,27 @@
             <input type="checkbox" id="report-enabled"> Отправлять ежедневно
         </label>
     </div>
-    <p class="muted">Основной получатель задаётся в профиле:
-        «Пользователи → Мой профиль». Это поле используется, только если
-        контакт в профиле не задан; затем берётся ADMIN_CHAT_ID из .env.
-        Время указывается в часовом поясе приложения.</p>
+    <p class="muted">Получатель задаётся в профиле: «Профиль → Telegram ID
+        или @username». Если контакт в профиле не указан, используется
+        ADMIN_CHAT_ID из .env. Время указывается в часовом поясе приложения.</p>
+    <label>Текст отчёта (шаблон)
+        <textarea id="report-template" rows="12"
+                  placeholder="Оставьте пустым для стандартного формата"></textarea>
+    </label>
+    <p class="muted">Можно использовать переменные; неизвестные переменные
+        остаются без изменений. Пустое поле — стандартный формат отчёта.</p>
+    <ul class="muted report-variables">
+        {% raw %}
+        <li><code>{{sent_today}}</code> — отправлено сегодня</li>
+        <li><code>{{photos_today}}</code> — отправлено фото сегодня</li>
+        <li><code>{{videos_today}}</code> — отправлено видео сегодня</li>
+        <li><code>{{albums_today}}</code> — отправлено альбомов сегодня</li>
+        <li><code>{{total_loaded}}</code> — загружено в БД всего</li>
+        <li><code>{{total_sent}}</code> — отправлено всего</li>
+        <li><code>{{ready}}</code> — осталось готовых к отправке</li>
+        <li><code>{{generated_at}}</code> — дата и время генерации отчёта</li>
+        {% endraw %}
+    </ul>
 </section>
 
 <section class="card">
@@ -88,11 +145,140 @@
     </div>
     <button class="btn btn-primary" id="save-settings">Сохранить настройки</button>
 </section>
+
+{% if current_user.role == 'main_admin' %}
+<section class="card" id="system">
+    <h2>Системные настройки</h2>
+    <p class="muted">Общие для всех пользователей параметры.</p>
+    <div class="form-grid">
+        <label>ID приложения Telegram (API_ID)
+            <input type="number" id="s-telegram_api_id" placeholder="12345678">
+        </label>
+        <label>Секретный ключ Telegram (API_HASH)
+            <input type="text" id="s-telegram_api_hash" autocomplete="off">
+        </label>
+        <label>Часовой пояс
+            <input type="text" id="s-timezone" placeholder="Europe/Moscow">
+        </label>
+        <label>Максимальный размер медиафайла, байт
+            <input type="number" id="s-max_media_size" min="0">
+        </label>
+        <label>Лимит отправки по умолчанию (подсказка)
+            <input type="number" id="s-default_monthly_limit" min="0">
+        </label>
+        <label>Время рассылки по умолчанию
+            <input type="text" id="s-default_schedule_times" placeholder="09:00">
+        </label>
+        <label>Время ежедневного отчёта
+            <input type="text" id="s-report_time" placeholder="23:59">
+        </label>
+        <label>Порог низкой очереди
+            <input type="number" id="s-low_queue_threshold" min="0">
+        </label>
+    </div>
+    <p class="muted">API_ID и API_HASH задаются на my.telegram.org.
+        Время указывается в выбранном часовом поясе.</p>
+    <button class="btn btn-primary" id="save-system-settings">Сохранить системные настройки</button>
+</section>
+
+<section class="card" id="ssl">
+    <h2>HTTPS и сертификат</h2>
+    <p class="muted">Доступ к панели открыт только по HTTPS. Сертификат и
+        закрытый ключ можно заменить без доступа к серверу.</p>
+    <dl class="ssl-info">
+        <div><dt>HTTPS</dt><dd id="ssl-enabled">—</dd></div>
+        <div><dt>Порт</dt><dd id="ssl-port">—</dd></div>
+        <div><dt>Сертификат</dt><dd id="ssl-subject">—</dd></div>
+        <div><dt>Издатель</dt><dd id="ssl-issuer">—</dd></div>
+        <div><dt>Действует до</dt><dd id="ssl-not-after">—</dd></div>
+        <div><dt>Отпечаток SHA-256</dt><dd id="ssl-fingerprint" class="mono">—</dd></div>
+        <div><dt>Пара ключей</dt><dd id="ssl-pair">—</dd></div>
+    </dl>
+    <p class="muted" id="ssl-hint"></p>
+    <form id="ssl-form" class="form-grid">
+        <label>Сертификат (.crt или .pem)
+            <input type="file" id="ssl-cert" name="cert"
+                   accept=".crt,.pem,application/x-pem-file" required>
+        </label>
+        <label>Закрытый ключ (.key или .pem)
+            <input type="file" id="ssl-key" name="key"
+                   accept=".key,.pem,application/x-pem-file" required>
+        </label>
+        <div>
+            <button class="btn btn-primary" type="submit">Загрузить сертификат</button>
+        </div>
+    </form>
+    <button class="btn" id="ssl-restart" hidden>Перезапустить приложение</button>
+</section>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
     let sources = [];
     let channels = [];
+
+    async function loadAuth() {
+        try {
+            const s = await apiGet('/api/auth/status');
+            document.getElementById('auth-status').textContent = s.authorized ? 'авторизован' : 'не авторизован';
+            document.getElementById('auth-phone').textContent = s.phone || '—';
+            document.getElementById('auth-user').textContent = s.username || s.first_name || '—';
+        } catch (e) { console.error(e); }
+    }
+
+    const showAuthStep = (id) => document.getElementById(id).classList.remove('hidden');
+    const hideAuthStep = (id) => document.getElementById(id).classList.add('hidden');
+
+    document.getElementById('btn-send-code').onclick = async () => {
+        const phone = document.getElementById('phone').value.trim();
+        if (!phone) return notify('Введите номер телефона', 'error');
+        try {
+            await apiPost('/api/auth/send-code', { phone });
+            notify('Код отправлен');
+            showAuthStep('step-code');
+        } catch (e) { notify('Не удалось отправить код', 'error'); }
+    };
+
+    document.getElementById('btn-verify-code').onclick = async () => {
+        const code = document.getElementById('code').value.trim();
+        if (!code) return notify('Введите код', 'error');
+        try {
+            const res = await apiPost('/api/auth/verify-code', { code });
+            if (res && res.need_2fa) {
+                notify('Требуется пароль 2FA', 'warning');
+                showAuthStep('step-2fa');
+            } else {
+                notify('Авторизация успешна');
+                hideAuthStep('step-phone'); hideAuthStep('step-code'); hideAuthStep('step-2fa');
+                loadAuth();
+            }
+        } catch (e) { notify('Неверный код', 'error'); }
+    };
+
+    document.getElementById('btn-verify-2fa').onclick = async () => {
+        const password = document.getElementById('password-2fa').value;
+        if (!password) return notify('Введите пароль 2FA', 'error');
+        try {
+            await apiPost('/api/auth/verify-2fa', { password });
+            notify('Авторизация успешна');
+            hideAuthStep('step-phone'); hideAuthStep('step-code'); hideAuthStep('step-2fa');
+            loadAuth();
+        } catch (e) { notify('Неверный пароль 2FA', 'error'); }
+    };
+
+    document.getElementById('btn-logout').onclick = async () => {
+        if (!confirm('Выйти из Telegram и удалить сессию?')) return;
+        await apiPost('/api/auth/logout');
+        notify('Выполнен выход');
+        loadAuth();
+    };
+
+    document.getElementById('btn-clear').onclick = async () => {
+        if (!confirm('Удалить все данные авторизации?')) return;
+        await apiPost('/api/auth/clear');
+        notify('Данные авторизации очищены');
+        loadAuth();
+    };
 
     async function loadSettings() {
         const data = await apiGet('/api/settings');
@@ -102,10 +288,11 @@
         document.getElementById('api-hash-set').textContent = data.api_hash_set ? 'да' : 'нет';
         document.getElementById('default-mode').value = data.settings.distribution_mode || 'round_robin';
         document.getElementById('default-schedule').value = data.settings.default_schedule_times || '09:00';
-        document.getElementById('report-admin-chat').value = data.settings.admin_chat_id || '';
         document.getElementById('report-time').value = data.settings.report_time || '23:59';
         document.getElementById('report-enabled').checked =
             data.settings.report_enabled !== 'false';
+        document.getElementById('report-template').value =
+            data.settings.report_template || '';
         renderSources();
         renderChannels();
     }
@@ -206,14 +393,91 @@
             api_hash: document.getElementById('api-hash').value.trim() || undefined,
             distribution_mode: document.getElementById('default-mode').value,
             default_schedule_times: document.getElementById('default-schedule').value.trim(),
-            admin_chat_id: document.getElementById('report-admin-chat').value.trim(),
             report_time: document.getElementById('report-time').value.trim() || '23:59',
             report_enabled: document.getElementById('report-enabled').checked,
+            report_template: document.getElementById('report-template').value,
         });
         notify('Настройки сохранены');
         loadSettings();
     };
 
+{% if current_user.role == 'main_admin' %}
+    const SYSTEM_KEYS = [
+        'telegram_api_id', 'telegram_api_hash', 'timezone', 'max_media_size',
+        'default_monthly_limit', 'default_schedule_times', 'report_time',
+        'low_queue_threshold'
+    ];
+
+    async function loadSystemSettings() {
+        const data = await apiGet('/api/admin/settings');
+        SYSTEM_KEYS.forEach(key => {
+            const el = document.getElementById(`s-${key}`);
+            if (el) el.value = data[key] ?? '';
+        });
+    }
+
+    document.getElementById('save-system-settings').onclick = async () => {
+        const payload = {};
+        SYSTEM_KEYS.forEach(key => {
+            const el = document.getElementById(`s-${key}`);
+            if (el) payload[key] = el.value;
+        });
+        await apiPost('/api/admin/settings', payload);
+        notify('Системные настройки сохранены');
+    };
+
+    async function loadSsl() {
+        try {
+            const s = await apiGet('/api/admin/ssl');
+            document.getElementById('ssl-enabled').textContent = s.enabled ? 'Включён' : 'Отключён';
+            document.getElementById('ssl-port').textContent = s.port;
+            document.getElementById('ssl-subject').textContent = (s.cert && s.cert.subject) || '—';
+            document.getElementById('ssl-issuer').textContent = (s.cert && s.cert.issuer) || '—';
+            document.getElementById('ssl-not-after').textContent = formatDateTime(s.cert && s.cert.not_after);
+            document.getElementById('ssl-fingerprint').textContent =
+                (s.cert && s.cert.fingerprint_sha256) || '—';
+            document.getElementById('ssl-pair').textContent = s.pair_valid ? 'Корректна' : 'Ошибка';
+            document.getElementById('ssl-hint').textContent = s.restart_supported
+                ? 'После загрузки нажмите «Перезапустить приложение», чтобы применить сертификат.'
+                : 'Автоматический перезапуск доступен только в Docker. Перезапустите приложение вручную.';
+            document.getElementById('ssl-restart').hidden = !s.restart_supported;
+            if (s.error) notify(s.error, 'error');
+        } catch (err) {
+            document.getElementById('ssl-pair').textContent = 'Ошибка';
+        }
+    }
+
+    document.getElementById('ssl-form').onsubmit = async (event) => {
+        event.preventDefault();
+        const cert = document.getElementById('ssl-cert').files[0];
+        const key = document.getElementById('ssl-key').files[0];
+        if (!cert || !key) {
+            notify('Выберите сертификат и ключ', 'error');
+            return;
+        }
+        const data = new FormData();
+        data.append('cert', cert);
+        data.append('key', key);
+        const result = await apiPost('/api/admin/ssl', data);
+        notify(result.restart_required
+            ? 'Сертификат загружен. Перезапустите приложение.'
+            : 'Сертификат загружен');
+        loadSsl();
+    };
+
+    document.getElementById('ssl-restart').onclick = async () => {
+        if (!confirm('Перезапустить приложение сейчас? Активные задачи продолжат работу после запуска.')) {
+            return;
+        }
+        await apiPost('/api/admin/ssl/restart', {});
+        notify('Приложение перезапускается…');
+        setTimeout(() => window.location.reload(), 5000);
+    };
+
+    loadSystemSettings();
+    loadSsl();
+{% endif %}
     loadSettings();
+    loadAuth();
 </script>
 {% endblock %}

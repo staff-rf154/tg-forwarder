@@ -1,5 +1,6 @@
 """Ежедневный отчёт бота: статистика и отправка администратору."""
 import logging
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -9,29 +10,52 @@ LOW_QUEUE_THRESHOLD = 100
 
 _TRUE_VALUES = ("1", "true", "yes", "on", "да")
 
+DEFAULT_REPORT_TEMPLATE = (
+    "ЕЖЕДНЕВНЫЙ ОТЧЕТ БОТА\n"
+    "\n"
+    "СТАТИСТИКА ЗА ДЕНЬ:\n"
+    "Отправлено сегодня: {{sent_today}}\n"
+    "Фото: {{photos_today}}\n"
+    "Видео: {{videos_today}}\n"
+    "Альбомов: {{albums_today}}\n"
+    "\n"
+    "ОБЩАЯ СТАТИСТИКА:\n"
+    "Загружено в БД: {{total_loaded}}\n"
+    "Отправлено всего: {{total_sent}}\n"
+    "Осталось готовых: {{ready}}\n"
+    "\n"
+    "Отчет сгенерирован: {{generated_at}}"
+)
+
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
+
 
 def _enabled(value) -> bool:
     return str(value).strip().lower() in _TRUE_VALUES
 
 
-def format_report(stats: dict, generated_at: datetime) -> str:
-    """Формирует текст отчёта в заданном формате."""
-    return (
-        "ЕЖЕДНЕВНЫЙ ОТЧЕТ БОТА\n"
-        "\n"
-        "СТАТИСТИКА ЗА ДЕНЬ:\n"
-        f"Отправлено сегодня: {int(stats.get('sent_today', 0))}\n"
-        f"Фото: {int(stats.get('photos_today', 0))}\n"
-        f"Видео: {int(stats.get('videos_today', 0))}\n"
-        f"Альбомов: {int(stats.get('albums_today', 0))}\n"
-        "\n"
-        "ОБЩАЯ СТАТИСТИКА:\n"
-        f"Загружено в БД: {int(stats.get('total_loaded', 0))}\n"
-        f"Отправлено всего: {int(stats.get('total_sent', 0))}\n"
-        f"Осталось готовых: {int(stats.get('ready', 0))}\n"
-        "\n"
-        f"Отчет сгенерирован: {generated_at:%Y-%m-%d %H:%M:%S}"
+def render_report_template(template: str, stats: dict, generated_at: datetime) -> str:
+    """Подставляет значения переменных в шаблон отчёта."""
+    values = {
+        "sent_today": str(int(stats.get("sent_today", 0))),
+        "photos_today": str(int(stats.get("photos_today", 0))),
+        "videos_today": str(int(stats.get("videos_today", 0))),
+        "albums_today": str(int(stats.get("albums_today", 0))),
+        "total_loaded": str(int(stats.get("total_loaded", 0))),
+        "total_sent": str(int(stats.get("total_sent", 0))),
+        "ready": str(int(stats.get("ready", 0))),
+        "generated_at": f"{generated_at:%Y-%m-%d %H:%M:%S}",
+    }
+    return _PLACEHOLDER_RE.sub(
+        lambda match: values.get(match.group(1), match.group(0)), template
     )
+
+
+def format_report(stats: dict, generated_at: datetime, template: str = None) -> str:
+    """Формирует текст отчёта по шаблону или в стандартном формате."""
+    if not template or not str(template).strip():
+        template = DEFAULT_REPORT_TEMPLATE
+    return render_report_template(str(template), stats, generated_at)
 
 
 def collect_stats() -> dict:
@@ -52,24 +76,23 @@ def collect_stats() -> dict:
         f"AND (COALESCE(sent_at, NOW()) AT TIME ZONE %s)::date = {today}",
         (tz, tz),
     )
+    sent_join = (
+        "FROM sent_messages s "
+        "JOIN channel_messages cm ON cm.id = s.message_record_id "
+        "WHERE s.status = 'success' "
+        f"AND (COALESCE(s.sent_at, NOW()) AT TIME ZONE %s)::date = {today}"
+    )
     photos_today = scalar(
-        "SELECT count(*) AS c FROM channel_messages "
-        "WHERE media_type = 'photo' AND has_media = TRUE "
-        "AND media_data IS NOT NULL "
-        f"AND (created_at AT TIME ZONE %s)::date = {today}",
+        f"SELECT count(*) AS c {sent_join} AND cm.media_type = 'photo'",
         (tz, tz),
     )
     videos_today = scalar(
-        "SELECT count(*) AS c FROM channel_messages "
-        "WHERE media_type = 'video' AND has_media = TRUE "
-        "AND media_data IS NOT NULL "
-        f"AND (created_at AT TIME ZONE %s)::date = {today}",
+        f"SELECT count(*) AS c {sent_join} AND cm.media_type = 'video'",
         (tz, tz),
     )
     albums_today = scalar(
-        "SELECT count(*) AS c FROM channel_messages "
-        "WHERE is_album = TRUE AND COALESCE(album_position, 0) = 0 "
-        f"AND (created_at AT TIME ZONE %s)::date = {today}",
+        f"SELECT count(*) AS c {sent_join} "
+        "AND cm.is_album = TRUE AND COALESCE(cm.album_position, 0) = 0",
         (tz, tz),
     )
     total_loaded = scalar("SELECT count(*) AS c FROM channel_messages")
@@ -113,10 +136,12 @@ def format_low_queue(count: int, generated_at: datetime) -> str:
 
 def build_report() -> str:
     """Собирает статистику и возвращает готовый текст отчёта."""
+    from . import database
     from .config import Config
 
     generated_at = datetime.now(ZoneInfo(Config.TIMEZONE))
-    return format_report(collect_stats(), generated_at)
+    template = database.get_setting("report_template", "")
+    return format_report(collect_stats(), generated_at, template)
 
 
 def _normalize_recipient(raw):
@@ -146,14 +171,10 @@ def get_owner_contact(user_id: int = None):
 
 
 def get_report_recipient(user_id: int = None):
-    """Получатель: контакт пользователя, затем admin_chat_id, затем .env."""
-    from . import database
+    """Получатель: контакт пользователя из профиля, затем ADMIN_CHAT_ID из .env."""
     from .config import Config
 
     recipient = get_owner_contact(user_id)
-    if recipient is not None:
-        return recipient
-    recipient = _normalize_recipient(database.get_setting("admin_chat_id", ""))
     if recipient is not None:
         return recipient
     return _normalize_recipient(Config.ADMIN_CHAT_ID)
@@ -203,7 +224,7 @@ async def _send_report(scheduled: bool = False) -> dict:
             "Ежедневный отчёт не отправлен: не задан получатель",
             {"scheduled": scheduled},
         )
-        return {"sent": False, "reason": "admin_chat_id_not_set"}
+        return {"sent": False, "reason": "recipient_not_set"}
 
     report = build_report()
     try:
@@ -280,7 +301,7 @@ async def _send_low_queue_alert() -> dict:
             "Уведомление о низкой очереди не отправлено: не задан получатель",
             {"count": count},
         )
-        return {"sent": False, "reason": "admin_chat_id_not_set", "count": count}
+        return {"sent": False, "reason": "recipient_not_set", "count": count}
 
     text = format_low_queue(
         count, datetime.now(ZoneInfo(Config.TIMEZONE))

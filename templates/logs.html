@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Логи и аудит — Telegram Forwarding Bot{% endblock %}
 {% block content %}
-<h1>Логи и аудит</h1>
+<h1>Логи и журнал действий</h1>
 
 <section class="card">
-    <div class="filters">
+    <div class="filters" id="log-filters">
         <select id="log-level">
             <option value="">Все уровни</option>
             <option value="INFO">INFO</option>
@@ -17,11 +17,39 @@
         <button class="btn btn-primary" id="btn-log-apply">Применить</button>
         <button class="btn" id="btn-log-reset">Сброс</button>
     </div>
+    {% if current_user.role == 'main_admin' %}
+    <div class="filters hidden" id="audit-filters">
+        <select id="f-action">
+            <option value="">Все действия</option>
+            <option value="create_user">Создание пользователя</option>
+            <option value="delete_user">Удаление пользователя</option>
+            <option value="set_limit">Изменение лимита</option>
+            <option value="reset_limit">Сброс лимита</option>
+            <option value="toggle_user">Включение или отключение</option>
+            <option value="edit_user_db">Изменение БД пользователя</option>
+            <option value="update_settings">Изменение системных настроек</option>
+            <option value="update_ssl">Обновление SSL-сертификата</option>
+            <option value="restart_app">Перезапуск приложения</option>
+            <option value="password_reset">Восстановление пароля</option>
+            <option value="migration">Миграция данных</option>
+            <option value="login_failed">Неудачный вход</option>
+        </select>
+        <input type="number" id="f-admin" min="1" placeholder="ID администратора">
+        <input type="number" id="f-target" min="1" placeholder="ID пользователя">
+        <input type="date" id="f-from" title="С даты">
+        <input type="date" id="f-to" title="По дату">
+        <button class="btn btn-primary" id="btn-filter">Применить</button>
+        <a class="btn" id="btn-csv" href="/api/admin/audit/export?format=csv">Скачать CSV</a>
+        <a class="btn" id="btn-json" href="/api/admin/audit/export?format=json">Скачать JSON</a>
+    </div>
+    {% endif %}
     <div class="tabs">
         <button class="btn tab-btn tab-active" data-tab="logs">Логи</button>
         <button class="btn tab-btn" data-tab="sent">Отправки</button>
         <button class="btn tab-btn" data-tab="errors">Ошибки</button>
-        <button class="btn tab-btn" data-tab="audit">Аудит</button>
+        <button class="btn tab-btn" data-tab="audit">
+            {% if current_user.role == 'main_admin' %}Журнал действий{% else %}Аудит{% endif %}
+        </button>
     </div>
 </section>
 

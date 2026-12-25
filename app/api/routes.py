@@ -10,9 +10,11 @@ from flask import (
     Blueprint,
     after_this_request,
     jsonify,
+    redirect,
     render_template,
     request,
     send_file,
+    url_for,
 )
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
@@ -140,7 +142,7 @@ def settings_page():
 @main_bp.route("/auth")
 @login_required
 def auth_page():
-    return render_template("auth.html")
+    return redirect(url_for("main.settings_page") + "#auth")
 
 
 @main_bp.route("/db-editor")
@@ -256,15 +258,20 @@ def settings_api():
         if not parse_schedule_times(report_time):
             return _error("Некорректное время отчёта", 400, "Укажите время в формате ЧЧ:ММ")
         database.set_setting("report_time", report_time)
-    if "admin_chat_id" in data:
-        value = data["admin_chat_id"]
-        database.set_setting("admin_chat_id", "" if value is None else str(value).strip())
     if "report_enabled" in data:
         database.set_setting(
             "report_enabled",
             "true" if str(data["report_enabled"]).strip().lower()
             in ("1", "true", "yes", "on", "да") else "false",
         )
+    if "report_template" in data:
+        template = data["report_template"]
+        template = "" if template is None else str(template)
+        if len(template) > 4096:
+            return _error(
+                "Текст отчёта слишком длинный", 400, "Максимум 4096 символов"
+            )
+        database.set_setting("report_template", template)
 
     if "sources" in data:
         sources = data["sources"]
@@ -301,7 +308,7 @@ def report_send():
 
     if not result.get("sent"):
         reasons = {
-            "admin_chat_id_not_set": "Не задан получатель отчёта",
+            "recipient_not_set": "Не задан получатель отчёта в профиле",
             "not_authorized": "Telegram не авторизован",
             "report_disabled": "Ежедневный отчёт отключён",
         }

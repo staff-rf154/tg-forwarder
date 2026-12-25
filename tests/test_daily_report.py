@@ -40,15 +40,16 @@ class TestReportSource(unittest.TestCase):
 
     def test_settings_defaults(self):
         source = (ROOT / "init_db.py").read_text(encoding="utf-8")
-        self.assertIn('"admin_chat_id"', source)
+        self.assertNotIn('"admin_chat_id"', source)
         self.assertIn('"report_time": "23:59"', source)
         self.assertIn('"report_enabled": "true"', source)
 
     def test_settings_api_and_route(self):
         source = (ROOT / "app" / "api" / "routes.py").read_text(encoding="utf-8")
         self.assertIn('/api/report/send', source)
-        for key in ("report_time", "admin_chat_id", "report_enabled"):
+        for key in ("report_time", "report_enabled"):
             self.assertIn(f'"{key}"', source)
+        self.assertNotIn('"admin_chat_id"', source)
         self.assertIn("scheduler_manager.reload_report()", source)
 
     def test_scheduler_daily_job(self):
@@ -62,7 +63,8 @@ class TestReportSource(unittest.TestCase):
         settings = (ROOT / "templates" / "settings.html").read_text(encoding="utf-8")
         self.assertIn("btn-send-report", index)
         self.assertIn("/api/report/send", index)
-        for element in ("report-admin-chat", "report-time", "report-enabled"):
+        self.assertNotIn("report-admin-chat", settings)
+        for element in ("report-time", "report-enabled"):
             self.assertIn(element, settings)
 
 

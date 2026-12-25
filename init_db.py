@@ -181,10 +181,22 @@ CREATE TABLE IF NOT EXISTS admin_audit_log (
     created_at          TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS password_resets (
+    id                  BIGSERIAL PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES system_users(id) ON DELETE CASCADE,
+    code_hash           TEXT NOT NULL,
+    expires_at          TIMESTAMPTZ NOT NULL,
+    attempts            INTEGER DEFAULT 0,
+    used_at             TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_login_history_user
     ON login_history(user_id, logged_in_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created
     ON admin_audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_password_resets_user
+    ON password_resets(user_id, created_at DESC);
 """
 
 # Старая схема (совместимость со старыми БД, созданными до мультирежима)
@@ -211,9 +223,9 @@ USER_DEFAULT_SETTINGS = {
     "sources": "[]",
     "bot_running": "false",
     "rr_index": "0",
-    "admin_chat_id": str(Config.ADMIN_CHAT_ID) if Config.ADMIN_CHAT_ID else "",
     "report_time": "23:59",
     "report_enabled": "true",
+    "report_template": "",
     "low_queue_threshold": "100",
     "owner_user_id": "",
 }

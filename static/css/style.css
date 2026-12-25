@@ -267,6 +267,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 }
 .login-card h1 { font-size: 20px; }
 .login-card form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 96px; }
+.password-toggle {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: var(--muted, #8b949e);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 4px 6px;
+}
+.password-toggle:hover { color: var(--text, #e6edf3); }
 
 .error-card { text-align: center; }
 .error-card h1 { font-size: 48px; margin: 0; }

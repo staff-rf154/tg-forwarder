@@ -35,15 +35,21 @@ class TestRolesUi(unittest.TestCase):
         source = (ROOT / "templates/base.html").read_text(encoding="utf-8")
         self.assertIn("current_user.role == 'main_admin'", source)
         self.assertIn("Администрирование", source)
-        self.assertIn("Системные настройки", source)
-        self.assertIn("Журнал действий", source)
+        self.assertNotIn("Системные настройки", source)
+        self.assertNotIn("Журнал действий", source)
+        self.assertNotIn("admin_pages.audit_page", source)
 
     def test_admin_templates_exist(self):
         for name in (
             "users.html", "user_detail.html", "user_db.html",
-            "audit.html", "system_settings.html",
         ):
             self.assertTrue((ROOT / "templates/admin" / name).exists(), name)
+        self.assertFalse(
+            (ROOT / "templates/admin" / "system_settings.html").exists()
+        )
+        self.assertFalse(
+            (ROOT / "templates/admin" / "audit.html").exists()
+        )
 
     def test_login_records_history(self):
         source = (ROOT / "app/api/auth_web.py").read_text(encoding="utf-8")

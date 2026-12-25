@@ -15,18 +15,32 @@
             <div class="flash flash-{{ category }}">{{ message }}</div>
         {% endfor %}
     {% endwith %}
-    <form method="post">
+    <form method="post" autocomplete="off">
         <label>Логин
-            <input type="text" name="username" required autofocus>
+            <input type="text" name="username" autocomplete="off" required autofocus>
         </label>
         <label>Пароль
-            <input type="password" name="password" required>
+            <span class="password-field">
+                <input type="password" name="password" id="login-password" autocomplete="new-password" required>
+                <button type="button" class="password-toggle" id="password-toggle" aria-label="Показать пароль">Показать</button>
+            </span>
         </label>
         <label class="checkbox">
             <input type="checkbox" name="remember"> Запомнить меня
         </label>
         <button type="submit" class="btn btn-primary">Войти</button>
     </form>
+    <p class="muted"><a href="{{ url_for('auth_web.forgot_password') }}">Забыли пароль?</a></p>
 </div>
+<script>
+    document.getElementById('password-toggle').addEventListener('click', function () {
+        var input = document.getElementById('login-password');
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        this.textContent = show ? 'Скрыть' : 'Показать';
+        this.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+        input.focus();
+    });
+</script>
 </body>
 </html>

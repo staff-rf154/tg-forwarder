@@ -59,7 +59,7 @@ class TestSslUtils(unittest.TestCase):
         self.assertIn("main_admin_required", source)
 
     def test_admin_page_has_upload_form(self):
-        source = (ROOT / "templates/admin/system_settings.html").read_text(
+        source = (ROOT / "templates/settings.html").read_text(
             encoding="utf-8"
         )
         for marker in (

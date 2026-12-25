@@ -652,11 +652,11 @@ def user_db_page(user_id: int):
 @login_required
 @main_admin_required
 def audit_page():
-    return render_template("admin/audit.html")
+    return redirect(url_for("main.logs_page") + "?tab=audit")
 
 
 @admin_pages_bp.route("/admin/settings")
 @login_required
 @main_admin_required
 def settings_page():
-    return render_template("admin/system_settings.html")
+    return redirect(url_for("main.settings_page") + "#system")
